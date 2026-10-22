@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { useAuth } from '@clerk/clerk-react';
 import { API_BASE_URL } from '../config/api';
 
 export type InterviewState = 'READY' | 'LISTENING' | 'PAUSED' | 'SUBMITTING' | 'SCORING' | 'SHOW_FEEDBACK' | 'NEXT_QUESTION' | 'GENERATING_REPORT' | 'REPORT_READY' | 'REPORT_PENDING' | 'COMPLETED';
@@ -9,6 +10,8 @@ export interface VoiceState {
   transcript: string;
   isMuted: boolean;
   connectionStatus: 'disconnected' | 'connecting' | 'connected' | 'error';
+  micPermissionDenied: boolean;
+  voiceError: string | null;
 }
 
 export interface VoiceInterviewOptions {
@@ -17,6 +20,7 @@ export interface VoiceInterviewOptions {
 }
 
 export function useVoiceInterview(sessionId: string | undefined, options?: VoiceInterviewOptions) {
+  const { getToken } = useAuth();
   const optionsRef = useRef(options);
   
   useEffect(() => {
@@ -29,6 +33,8 @@ export function useVoiceInterview(sessionId: string | undefined, options?: Voice
     transcript: '',
     isMuted: false,
     connectionStatus: 'disconnected',
+    micPermissionDenied: false,
+    voiceError: null,
   });
 
   const stateRef = useRef(state);
@@ -77,7 +83,11 @@ export function useVoiceInterview(sessionId: string | undefined, options?: Voice
       }
       // Start session on backend
       const backendUrl = API_BASE_URL;
-      await fetch(`${backendUrl}/api/voice/session/${sessionId}/start`, { method: 'POST' });
+      const token = await getToken();
+      await fetch(`${backendUrl}/api/voice/session/${sessionId}/start`, {
+        method: 'POST',
+        headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+      });
 
       // Return a promise to wait for WS to connect
       await new Promise<void>((resolve, reject) => {
@@ -160,11 +170,19 @@ export function useVoiceInterview(sessionId: string | undefined, options?: Voice
       processor.connect(audioContext.destination);
       processorRef.current = processor;
 
-      setState(prev => ({ ...prev, connectionStatus: 'connected' }));
+      setState(prev => ({ ...prev, connectionStatus: 'connected', micPermissionDenied: false, voiceError: null }));
 
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error starting voice interaction:', error);
-      setState(prev => ({ ...prev, connectionStatus: 'error' }));
+      const isPermissionDenied = error?.name === 'NotAllowedError' || error?.name === 'PermissionDeniedError' || error?.message?.toLowerCase().includes('permission denied');
+      setState(prev => ({
+        ...prev,
+        connectionStatus: 'error',
+        micPermissionDenied: isPermissionDenied,
+        voiceError: isPermissionDenied
+          ? 'Microphone access was denied. Please allow microphone permissions in your browser or switch to typed responses.'
+          : 'Unable to connect to the voice service. You can retry or switch to typed responses.'
+      }));
     }
   };
 
@@ -187,14 +205,23 @@ export function useVoiceInterview(sessionId: string | undefined, options?: Voice
     
     if (sessionId) {
       const backendUrl = API_BASE_URL;
-      fetch(`${backendUrl}/api/voice/session/${sessionId}/stop`, { method: 'POST' }).catch(console.error);
+      getToken().then(token => {
+        fetch(`${backendUrl}/api/voice/session/${sessionId}/stop`, {
+          method: 'POST',
+          headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+        }).catch(console.error);
+      }).catch(console.error);
     }
-  }, [sessionId, disconnectWebSocket]);
+  }, [sessionId, disconnectWebSocket, getToken]);
 
   const startAnswer = async () => {
     if (!sessionId) return;
     const backendUrl = API_BASE_URL;
-    await fetch(`${backendUrl}/api/voice/session/${sessionId}/start-answer`, { method: 'POST' }).catch(console.error);
+    const token = await getToken();
+    await fetch(`${backendUrl}/api/voice/session/${sessionId}/start-answer`, {
+      method: 'POST',
+      headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+    }).catch(console.error);
     setState(prev => ({ ...prev, interviewState: 'LISTENING', transcript: '' }));
   };
 
@@ -202,7 +229,11 @@ export function useVoiceInterview(sessionId: string | undefined, options?: Voice
     if (!sessionId) return;
     setState(prev => ({ ...prev, interviewState: 'SUBMITTING' }));
     const backendUrl = API_BASE_URL;
-    await fetch(`${backendUrl}/api/voice/session/${sessionId}/finish-answer`, { method: 'POST' }).catch(console.error);
+    const token = await getToken();
+    await fetch(`${backendUrl}/api/voice/session/${sessionId}/finish-answer`, {
+      method: 'POST',
+      headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+    }).catch(console.error);
     if (optionsRef.current?.onFinishAnswer) {
       optionsRef.current.onFinishAnswer(stateRef.current.transcript);
     }
@@ -211,7 +242,11 @@ export function useVoiceInterview(sessionId: string | undefined, options?: Voice
   const restartAnswer = async () => {
     if (!sessionId) return;
     const backendUrl = API_BASE_URL;
-    await fetch(`${backendUrl}/api/voice/session/${sessionId}/restart-answer`, { method: 'POST' }).catch(console.error);
+    const token = await getToken();
+    await fetch(`${backendUrl}/api/voice/session/${sessionId}/restart-answer`, {
+      method: 'POST',
+      headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+    }).catch(console.error);
     setState(prev => ({ ...prev, transcript: '', interviewState: 'LISTENING' }));
   };
 
@@ -219,7 +254,11 @@ export function useVoiceInterview(sessionId: string | undefined, options?: Voice
     if (!sessionId) return;
     setState(prev => ({ ...prev, interviewState: 'NEXT_QUESTION' }));
     const backendUrl = API_BASE_URL;
-    await fetch(`${backendUrl}/api/voice/session/${sessionId}/next-question`, { method: 'POST' }).catch(console.error);
+    const token = await getToken();
+    await fetch(`${backendUrl}/api/voice/session/${sessionId}/next-question`, {
+      method: 'POST',
+      headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+    }).catch(console.error);
     if (optionsRef.current?.onNextQuestion) {
       optionsRef.current.onNextQuestion();
     }
@@ -234,9 +273,13 @@ export function useVoiceInterview(sessionId: string | undefined, options?: Voice
     if (!sessionId) return;
     try {
       const backendUrl = API_BASE_URL;
+      const token = await getToken();
       const response = await fetch(`${backendUrl}/api/voice/session/${sessionId}/replay`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        },
         body: JSON.stringify({ text })
       });
       

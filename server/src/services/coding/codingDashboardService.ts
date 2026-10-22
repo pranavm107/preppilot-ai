@@ -229,9 +229,14 @@ export class CodingDashboardService {
    * Helper to fetch full problem details.
    */
   private async getProblemDetails(problemId: string): Promise<CodingProblem | undefined> {
+    if (!problemId) return undefined;
     const doc = await db.collection('codingProblems').doc(problemId).get();
     if (doc.exists) {
-      return { id: doc.id, ...doc.data() } as CodingProblem;
+      const data = doc.data() as any;
+      if (!data) return undefined;
+      const slug = data.slug || doc.id;
+      const title = data.title || (slug ? slug.split('-').map((s: string) => s.charAt(0).toUpperCase() + s.slice(1)).join(' ') : 'Coding Problem');
+      return { id: doc.id, ...data, slug, title } as CodingProblem;
     }
     return undefined;
   }

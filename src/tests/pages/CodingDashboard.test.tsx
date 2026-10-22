@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import { vi, describe, it, expect, beforeEach } from 'vitest';
+import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import CodingDashboard from '../../pages/CodingDashboard';
 import { codingFrontendService } from '../../services/codingFrontendService';
 
@@ -13,9 +13,11 @@ vi.mock('@clerk/clerk-react', () => ({
   }),
 }));
 
+const mockNavigate = vi.fn();
+
 // Mock Router
 vi.mock('react-router-dom', () => ({
-  useNavigate: () => vi.fn(),
+  useNavigate: () => mockNavigate,
 }));
 
 // Mock child components
@@ -37,6 +39,10 @@ vi.mock('../../services/codingFrontendService', () => ({
 describe('CodingDashboard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
   });
 
   it('renders loading state initially', () => {
@@ -96,5 +102,79 @@ describe('CodingDashboard', () => {
       expect(screen.getByTestId('coding-readiness-mock')).toBeInTheDocument();
       expect(screen.getByTestId('coding-analytics-mock')).toBeInTheDocument();
     });
+  });
+
+  it('navigates to problem route when View Challenge is clicked with valid slug', async () => {
+    const mockData = {
+      dailyAssignment: {
+        id: '1',
+        problemId: 'two-sum',
+        topic: 'Arrays',
+        difficulty: 'EASY',
+        reason: 'Recommended for you.',
+        status: 'NOT_STARTED',
+        dateKey: '2024-05-01',
+        problem: {
+          id: 'two-sum',
+          slug: 'two-sum',
+          title: 'Two Sum',
+          description: 'A classic array problem.',
+          difficulty: 'EASY',
+          estimatedMinutes: 15
+        }
+      },
+      recentTasks: [],
+      progress: {
+        problemsAssigned: 1,
+        problemsCompleted: 0,
+        topicsPracticed: []
+      }
+    };
+
+    vi.mocked(codingFrontendService.getDashboardData).mockResolvedValue(mockData as any);
+    render(<CodingDashboard />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Two Sum')).toBeInTheDocument();
+    });
+
+    const viewButton = screen.getByRole('button', { name: /view challenge/i });
+    fireEvent.click(viewButton);
+
+    expect(mockNavigate).toHaveBeenCalledWith('/coding/problem/two-sum');
+  });
+
+  it('shows actionable error and does not navigate when challenge problem data is missing', async () => {
+    const mockData = {
+      dailyAssignment: {
+        id: '1',
+        problemId: 'missing-meta-problem',
+        topic: 'General',
+        difficulty: 'EASY',
+        reason: 'Recommended for you.',
+        status: 'NOT_STARTED',
+        dateKey: '2024-05-01',
+        problem: undefined // problem details missing
+      },
+      recentTasks: [],
+      progress: {
+        problemsAssigned: 1,
+        problemsCompleted: 0,
+        topicsPracticed: []
+      }
+    };
+
+    vi.mocked(codingFrontendService.getDashboardData).mockResolvedValue(mockData as any);
+    render(<CodingDashboard />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /view challenge/i })).toBeInTheDocument();
+    });
+
+    const viewButton = screen.getByRole('button', { name: /view challenge/i });
+    fireEvent.click(viewButton);
+
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(screen.getByText(/This challenge is temporarily unavailable because required problem details are missing/i)).toBeInTheDocument();
   });
 });

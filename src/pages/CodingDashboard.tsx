@@ -43,10 +43,12 @@ const CodingDashboard: React.FC = () => {
   const [data, setData] = useState<CodingDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const loadData = async () => {
     setLoading(true);
     setError(null);
+    setActionError(null);
     try {
       const token = await getToken();
       if (!token) throw new Error("No auth token available");
@@ -201,7 +203,10 @@ const CodingDashboard: React.FC = () => {
                     disabled={false}
                     onClick={() => {
                       if (dailyAssignment.problem?.slug) {
+                        setActionError(null);
                         navigate(`/coding/problem/${dailyAssignment.problem.slug}`);
+                      } else {
+                        setActionError('This challenge is temporarily unavailable because required problem details are missing. Please refresh or select another problem.');
                       }
                     }}
                     className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 text-white font-medium text-xs sm:text-sm rounded-lg hover:bg-blue-500 transition-colors group shadow-xs"
@@ -210,6 +215,13 @@ const CodingDashboard: React.FC = () => {
                     <ChevronRight size={15} className="group-hover:translate-x-0.5 transition-transform" />
                   </button>
                 </div>
+
+                {actionError && (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg flex items-center gap-2 text-amber-800 text-xs">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
+                    <span>{actionError}</span>
+                  </div>
+                )}
               </div>
             </motion.div>
 

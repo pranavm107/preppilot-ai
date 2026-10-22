@@ -4,6 +4,14 @@ import type { Resume } from '../types';
 import * as resumeService from '../services/resumeService';
 import { API_BASE_URL } from '../config/api';
 
+export const sanitizeResumeError = (err: any, fallback: string): string => {
+  const raw = err?.message || (typeof err === 'string' ? err : '');
+  if (raw === 'Load failed' || raw === 'Failed to fetch' || raw.includes('NetworkError') || raw.includes('Failed to load')) {
+    return 'Unable to sync with resume service due to a network connection issue. Please check your connection and refresh.';
+  }
+  return raw || fallback;
+};
+
 export const useResume = () => {
   const { user } = useUser();
   const [resumes, setResumes] = useState<Resume[]>([]);
@@ -20,7 +28,8 @@ export const useResume = () => {
       const data = await resumeService.getUserResumes(user.id);
       setResumes(data);
     } catch (err: any) {
-      setError(err.message || 'Failed to fetch resumes');
+      console.error('[useResume] Failed to fetch resumes:', err);
+      setError(sanitizeResumeError(err, 'Failed to fetch resumes'));
     } finally {
       setLoading(false);
     }
@@ -79,7 +88,8 @@ export const useResume = () => {
       await fetchResumes();
       return newResume;
     } catch (err: any) {
-      setError(err.message || 'Failed to upload resume');
+      console.error('[useResume] Failed to upload resume:', err);
+      setError(sanitizeResumeError(err, 'Failed to upload resume'));
       throw err;
     } finally {
       setLoading(false);
@@ -94,7 +104,8 @@ export const useResume = () => {
       // Re-fetch to ensure default resume state is properly synced if it changed
       await fetchResumes(); 
     } catch (err: any) {
-      setError(err.message || 'Failed to delete resume');
+      console.error('[useResume] Failed to delete resume:', err);
+      setError(sanitizeResumeError(err, 'Failed to delete resume'));
       throw err;
     } finally {
       setLoading(false);
@@ -111,7 +122,8 @@ export const useResume = () => {
         isDefault: r.id === resumeId
       })));
     } catch (err: any) {
-      setError(err.message || 'Failed to set default resume');
+      console.error('[useResume] Failed to set default resume:', err);
+      setError(sanitizeResumeError(err, 'Failed to set default resume'));
       throw err;
     } finally {
       setLoading(false);

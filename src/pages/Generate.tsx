@@ -53,9 +53,28 @@ const Generate: React.FC = () => {
   const hasUserModifiedSelection = React.useRef(false);
 
   const [jobDescription, setJobDescription] = useState('');
+  const [showTextInput, setShowTextInput] = useState(false);
+  const [pastedResumeText, setPastedResumeText] = useState('');
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisResult, setAnalysisResult] = useState<SmartSetupResult | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+
+  const DEMO_SAMPLE_RESUME = `Alex Chen - Senior Full-Stack Engineer
+Summary: Full-stack engineer with 5+ years building scalable web applications and microservices using TypeScript, React, Node.js, and PostgreSQL. Experienced in distributed architectures, RESTful APIs, and CI/CD pipelines.
+
+Technical Skills:
+- Frontend: React, Next.js, TypeScript, TailwindCSS, State Management
+- Backend: Node.js, Express, REST APIs, GraphQL, Python
+- Database & Infrastructure: PostgreSQL, Redis, Docker, Cloud Services
+
+Work Experience:
+Lead Software Engineer | CloudScale Inc. (2022 - Present)
+- Architected high-throughput API gateway handling 15M daily requests with sub-50ms latency.
+- Led migration from monolithic codebase to containerized microservices.
+
+Software Engineer | FinTech Solutions (2019 - 2022)
+- Built responsive user dashboards in React and TypeScript.
+- Designed automated testing pipelines improving release velocity by 40%.`;
 
   const [formData, setFormData] = useState({
     resumeId: '',
@@ -89,8 +108,9 @@ const Generate: React.FC = () => {
     hasUserModifiedSelection.current = false;
     const preferredDiff = settings?.interview?.defaultDifficulty === 'Beginner' ? 'Easy' : (settings?.interview?.defaultDifficulty || 'Medium');
     const preferredType = settings?.interview?.defaultInterviewType || 'Technical';
+    const readyResume = resumes.find(r => r.isDefault && (r.analysis?.parsedText || r.analysis?.normalizedText)) || resumes.find(r => r.analysis?.parsedText || r.analysis?.normalizedText);
     setFormData({
-      resumeId: resumes.length > 0 ? (resumes.find(r => r.isDefault)?.id || resumes[0].id) : '',
+      resumeId: readyResume?.id || '',
       company: '',
       role: '',
       interviewType: preferredType as InterviewType,
@@ -101,14 +121,16 @@ const Generate: React.FC = () => {
       totalQuestions: 5,
     });
     setJobDescription('');
+    setPastedResumeText('');
+    setShowTextInput(false);
     setAnalysisResult(null);
     setAnalysisError(null);
     setError(null);
   };
 
   const handleAnalyze = async () => {
-    if (!formData.resumeId && !jobDescription.trim()) {
-      setAnalysisError("Please provide either a Resume or a Job Description to analyze.");
+    if (!formData.resumeId && !jobDescription.trim() && !pastedResumeText.trim()) {
+      setAnalysisError("Please provide a Resume, pasted Resume Text, or a Job Description to analyze.");
       return;
     }
     
@@ -125,13 +147,19 @@ const Generate: React.FC = () => {
         },
         body: JSON.stringify({
           resumeId: formData.resumeId || null,
+          resumeText: pastedResumeText.trim() || null,
           jobDescription: jobDescription.trim() || null
         })
       });
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => null);
-        throw new Error(errorData?.error?.message || 'Failed to analyze context.');
+        const extractedMessage =
+          errorData?.error?.message ||
+          (typeof errorData?.error === 'string' ? errorData.error : null) ||
+          errorData?.message ||
+          'Failed to analyze context.';
+        throw new Error(extractedMessage);
       }
 
       const { data } = await response.json();
@@ -310,7 +338,16 @@ const Generate: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="space-y-3.5">
               <div className="space-y-1.5">
-                <label className="text-xs sm:text-sm font-semibold text-slate-700">Select Resume (Optional)</label>
+                <div className="flex items-center justify-between">
+                  <label className="text-xs sm:text-sm font-semibold text-slate-700">Select Resume (Optional)</label>
+                  <button
+                    type="button"
+                    onClick={() => setShowTextInput(prev => !prev)}
+                    className="text-xs text-blue-600 hover:text-blue-800 font-medium underline"
+                  >
+                    {showTextInput ? 'Hide text input' : 'Use resume text instead'}
+                  </button>
+                </div>
                 <select 
                   value={formData.resumeId}
                   onChange={e => {
@@ -321,11 +358,48 @@ const Generate: React.FC = () => {
                   className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all appearance-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <option value="">No Resume Context</option>
-                  {resumes.map(r => (
-                    <option key={r.id} value={r.id}>{r.metadata?.title || r.metadata?.fileName || r.id}</option>
-                  ))}
+                  {resumes.map(r => {
+                    const hasExtractedText = Boolean(r.analysis?.parsedText || r.analysis?.normalizedText);
+                    const title = r.metadata?.title || r.metadata?.fileName || r.id;
+                    return (
+                      <option key={r.id} value={r.id}>
+                        {title} {hasExtractedText ? '✓ (Ready)' : '(Pending / No Text)'}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
+
+              {showTextInput && (
+                <div className="space-y-1.5 p-3 bg-slate-50 border border-slate-200 rounded-lg">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold text-slate-700">Paste Resume Text / Summary</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPastedResumeText(DEMO_SAMPLE_RESUME);
+                        setAnalysisResult(null);
+                      }}
+                      className="text-[11px] text-indigo-600 hover:text-indigo-800 font-semibold underline"
+                    >
+                      Insert Demo Sample
+                    </button>
+                  </div>
+                  <textarea
+                    value={pastedResumeText}
+                    onChange={e => {
+                      setPastedResumeText(e.target.value);
+                      setAnalysisResult(null);
+                    }}
+                    placeholder="Paste plain resume text or candidate summary here..."
+                    rows={4}
+                    className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all resize-none"
+                  />
+                  <div className="text-right text-[11px] text-slate-400">
+                    {pastedResumeText.length} characters
+                  </div>
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <label className="text-xs sm:text-sm font-semibold text-slate-700">Job Description (Optional)</label>
@@ -344,7 +418,7 @@ const Generate: React.FC = () => {
               <button 
                 type="button"
                 onClick={handleAnalyze}
-                disabled={analyzing || (!formData.resumeId && !jobDescription.trim())}
+                disabled={analyzing || (!formData.resumeId && !jobDescription.trim() && !pastedResumeText.trim())}
                 className="w-full py-2 bg-indigo-50 text-indigo-700 text-xs sm:text-sm font-semibold rounded-lg border border-indigo-100 hover:bg-indigo-100 transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
               >
                 {analyzing ? (

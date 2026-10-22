@@ -32,6 +32,10 @@ app.use(clerkMiddleware());
 
 let shutdownManager: GracefulShutdownController | null = null;
 
+app.get('/', (req, res) => {
+  res.json({ name: 'PrepPilot AI API', status: 'ok' });
+});
+
 app.get('/health', (req, res) => {
   if (shutdownManager?.isShuttingDown()) {
     return res.status(503).json({ status: 'shutting_down' });
