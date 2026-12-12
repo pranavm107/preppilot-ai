@@ -1,25 +1,80 @@
-import { doc, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, updateDoc, serverTimestamp, getDoc, collection, query, where, getDocs } from 'firebase/firestore';
 import { db } from '../config/firebase.config';
 import { downloadResume } from '../utils/downloadResume';
 import { parsePdf } from './pdfParserService';
 import { normalizeResumeText } from './resumeNormalizerService';
+import { validateStructuredResume } from './structuredResumeValidator';
+import { PROMPT_VERSION } from './ai/promptBuilder';
+import { analyzeStructuredResume } from './ai/resumeAnalysisService';
 import crypto from 'crypto';
-import { getDoc } from 'firebase/firestore';
 import { achievementRuleEngine } from './achievementRuleEngine';
 import { AchievementEventType } from '../types/achievement';
 
 export interface ProcessResumeResult {
   success: boolean;
   aiSuccess: boolean;
+  duplicate?: boolean;
+  message?: string;
   aiError?: any;
 }
 
-export const processResume = async (resumeId: string, fileUrl: string): Promise<ProcessResumeResult> => {
+export interface ProcessResumeOptions {
+  force?: boolean;
+  expectedUserId?: string;
+}
+
+export const processResume = async (
+  resumeId: string,
+  fileUrl: string,
+  options?: ProcessResumeOptions
+): Promise<ProcessResumeResult> => {
   const resumeRef = doc(db, 'resumes', resumeId);
   const startTime = performance.now();
   let currentPhase = 'PROCESSING';
   let aiSuccess = true;
   let aiErrorObj = null;
+
+  const existingSnap = await getDoc(resumeRef);
+  if (!existingSnap.exists()) {
+    throw {
+      success: false,
+      code: 'NOT_FOUND',
+      phase: 'VALIDATION',
+      message: 'Resume record not found.',
+      retryable: false,
+    };
+  }
+
+  const existingData = existingSnap.data();
+  if (options?.expectedUserId && existingData?.userId !== options.expectedUserId) {
+    throw {
+      success: false,
+      code: 'FORBIDDEN',
+      phase: 'AUTHORIZATION',
+      message: 'Unauthorized access to resume.',
+      retryable: false,
+    };
+  }
+
+  const currentState = existingData?.status?.state;
+  if (!options?.force) {
+    if (currentState === 'PROCESSING' || currentState === 'AI_ANALYZING') {
+      return {
+        success: true,
+        aiSuccess: false,
+        duplicate: true,
+        message: 'Resume is already being processed.',
+      };
+    }
+    if (currentState === 'AI_COMPLETED' && existingData?.analysis?.aiAnalysis) {
+      return {
+        success: true,
+        aiSuccess: true,
+        duplicate: true,
+        message: 'Resume has already been analyzed.',
+      };
+    }
+  }
 
   try {
     // 1. Update status to PROCESSING
@@ -65,7 +120,6 @@ export const processResume = async (resumeId: string, fileUrl: string): Promise<
     
     // 7. Validate Data Quality
     const startValidation = performance.now();
-    const { validateStructuredResume } = require('./structuredResumeValidator');
     validateStructuredResume(structuredResume);
     const validationMs = Math.round(performance.now() - startValidation);
 
@@ -108,7 +162,6 @@ export const processResume = async (resumeId: string, fileUrl: string): Promise<
       const resumeUserId = resumeDocSnap.exists() ? resumeDocSnap.data()?.userId : undefined;
 
       // Check cache with user isolation
-      const { collection, query, where, getDocs } = require('firebase/firestore');
       const resumesCol = collection(db, 'resumes');
       const queryConstraints = [
         where('metadata.hash', '==', textHash),
@@ -120,7 +173,6 @@ export const processResume = async (resumeId: string, fileUrl: string): Promise<
       const q = query(resumesCol, ...queryConstraints);
       const querySnapshot = await getDocs(q);
       
-      const { PROMPT_VERSION } = require('./ai/promptBuilder');
       const cachedDoc = !querySnapshot.empty ? querySnapshot.docs[0].data() : null;
       const cachedAnalysis = cachedDoc?.analysis?.aiAnalysis;
 
@@ -129,20 +181,20 @@ export const processResume = async (resumeId: string, fileUrl: string): Promise<
         aiAnalysis = cachedAnalysis;
       } else {
         console.log(`[AI Cache Miss] Calling AI Gateway for hash ${textHash}`);
-        const { analyzeStructuredResume } = require('./ai/resumeAnalysisService');
         aiAnalysis = await analyzeStructuredResume(structuredResume, resumeUserId);
       }
       
       const analyzeMs = Math.round(performance.now() - analyzeStart);
       const finalTotalMs = Math.round(performance.now() - startTime);
 
-      // 9. Update Firestore to AI_COMPLETED
+      // 9. Update Firestore to AI_COMPLETED and clear any prior error
       console.log(`[AI Analysis Completed] Successfully analyzed resume ${resumeId}`);
       await updateDoc(resumeRef, {
         'analysis.aiAnalysis': aiAnalysis,
         'analysis.processingMetrics.analyzeMs': analyzeMs,
         'analysis.processingMetrics.totalMs': finalTotalMs,
         'status.state': 'AI_COMPLETED',
+        'status.error': null,
         'status.lastAnalysisAt': serverTimestamp()
       });
 
@@ -220,7 +272,7 @@ export const processResume = async (resumeId: string, fileUrl: string): Promise<
       code: error.code || 'DETERMINISTIC_PROCESSING_ERROR',
       phase: currentPhase,
       message: error.message || 'Failed to parse resume.',
-      retryable: false
+      retryable: Boolean(error.retryable)
     };
   }
 };
