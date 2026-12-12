@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useAuth } from '@clerk/clerk-react';
 import type { InterviewSession, SessionAnswer, Interview, InterviewQuestion } from '../types/interview';
 import type { LiveEvaluation } from '../types/liveEvaluation';
 import type { DecisionType } from '../types/decision';
@@ -11,6 +12,8 @@ import { API_BASE_URL } from '../config/api';
 type SaveStatus = 'saved' | 'saving' | 'offline' | 'error';
 
 export const useInterviewSession = (sessionIdOrInterviewId?: string) => {
+  const { getToken } = useAuth();
+
   // Backend Session State
   const [session, setSession] = useState<InterviewSession | null>(null);
   const [answers, setAnswers] = useState<SessionAnswer[]>([]);
@@ -53,43 +56,100 @@ export const useInterviewSession = (sessionIdOrInterviewId?: string) => {
     try {
       setLoading(true);
       setError(null);
-      // Try backend session endpoint first
-      const res = await fetch(`${API_BASE_URL}/api/interview-sessions/${id}`);
+      const token = await getToken();
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+      };
+
+      // 1. Try backend session endpoint first
+      const res = await fetch(`${API_BASE_URL}/api/interview-sessions/${id}`, { headers });
       if (res.ok) {
         const data = await res.json();
         setSession(data);
-        const interviewRes = await fetch(`${API_BASE_URL}/api/interviews/${data.interviewId}`);
+        const interviewRes = await fetch(`${API_BASE_URL}/api/interviews/${data.interviewId}`, { headers });
         if (interviewRes.ok) {
-          setInterview(await interviewRes.json());
-        }
-      } else {
-        // Fallback to client/firestore interview lookup
-        const [fetchedInterview, fetchedQuestions] = await Promise.all([
-          interviewService.loadInterview(id),
-          interviewService.loadQuestions(id)
-        ]);
+          const interviewData = await interviewRes.json();
+          setInterview(interviewData);
+          setQuestions(interviewData.questions || []);
+          setElapsedSeconds(interviewData.elapsedSeconds || 0);
+          setIsPaused(interviewData.status === 'Paused');
 
-        if (fetchedInterview) {
-          setInterview(fetchedInterview);
-          setElapsedSeconds(fetchedInterview.elapsedSeconds || 0);
-          setIsPaused(fetchedInterview.status === 'Paused');
-
-          const qIndex = Math.max(0, Math.min((fetchedInterview.currentQuestion || 1) - 1, fetchedQuestions.length - 1));
+          const qIndex = Math.max(
+            0,
+            Math.min(
+              (data.progress?.currentQuestionIndex !== undefined && data.progress.currentQuestionIndex >= 0)
+                ? data.progress.currentQuestionIndex
+                : (interviewData.currentQuestion || 1) - 1,
+              (interviewData.questions?.length || 1) - 1
+            )
+          );
           setCurrentQuestionIndex(qIndex);
 
-          if (fetchedQuestions.length > 0) {
-            setCurrentAnswer(fetchedQuestions[qIndex]?.answer || '');
-            currentAnswerRef.current = fetchedQuestions[qIndex]?.answer || '';
+          if (interviewData.questions?.length > 0) {
+            setCurrentAnswer(interviewData.questions[qIndex]?.answer || '');
+            currentAnswerRef.current = interviewData.questions[qIndex]?.answer || '';
           }
+        } else {
+          const errData = await interviewRes.json().catch(() => null);
+          throw new Error(errData?.error || 'Failed to load associated interview questions');
         }
-        setQuestions(fetchedQuestions);
+      } else if (res.status === 404 || id.startsWith('interview_') || !id.startsWith('session_')) {
+        // Fallback: If id is an interviewId rather than a sessionId, fetch the interview directly
+        const interviewRes = await fetch(`${API_BASE_URL}/api/interviews/${id}`, { headers });
+        if (interviewRes.ok) {
+          const interviewData = await interviewRes.json();
+          setInterview(interviewData);
+          setQuestions(interviewData.questions || []);
+          setElapsedSeconds(interviewData.elapsedSeconds || 0);
+          setIsPaused(interviewData.status === 'Paused');
+
+          // Initialize or create session for this interview
+          try {
+            const createSessionRes = await fetch(`${API_BASE_URL}/api/interview-sessions`, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ interviewId: id })
+            });
+            if (createSessionRes.ok) {
+              const sessionData = await createSessionRes.json();
+              setSession(sessionData);
+            }
+          } catch (sessionErr) {
+            console.warn('Could not initialize session for interview:', sessionErr);
+          }
+
+          const qIndex = Math.max(0, Math.min((interviewData.currentQuestion || 1) - 1, (interviewData.questions?.length || 1) - 1));
+          setCurrentQuestionIndex(qIndex);
+          if (interviewData.questions?.length > 0) {
+            setCurrentAnswer(interviewData.questions[qIndex]?.answer || '');
+            currentAnswerRef.current = interviewData.questions[qIndex]?.answer || '';
+          }
+        } else {
+          if (res.status === 403 || interviewRes.status === 403) {
+            throw new Error('You do not have permission to access this interview session.');
+          }
+          if (res.status === 401 || interviewRes.status === 401) {
+            throw new Error('Please sign in to access your interview session.');
+          }
+          throw new Error('Interview session not found. It may have expired or been removed.');
+        }
+      } else {
+        if (res.status === 403) {
+          throw new Error('You do not have permission to access this interview session.');
+        }
+        if (res.status === 401) {
+          throw new Error('Please sign in to access your interview session.');
+        }
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.error || 'Failed to load interview session');
       }
     } catch (err: any) {
       setError(err.message || 'Failed to load session');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [getToken]);
 
   useEffect(() => {
     if (sessionIdOrInterviewId) {
@@ -192,7 +252,14 @@ export const useInterviewSession = (sessionIdOrInterviewId?: string) => {
     if (!session) return;
     try {
       setLoading(true);
-      const res = await fetch(`${API_BASE_URL}/api/interview-sessions/${session.id}/start`, { method: 'POST' });
+      const token = await getToken();
+      const res = await fetch(`${API_BASE_URL}/api/interview-sessions/${session.id}/start`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        }
+      });
       if (!res.ok) throw new Error('Failed to start session');
       setSession(await res.json());
     } catch (err: any) {
@@ -223,8 +290,13 @@ export const useInterviewSession = (sessionIdOrInterviewId?: string) => {
       const timeoutId = setTimeout(() => abortController.abort(), 35000);
       try {
         setLoading(true);
-        const res = await fetch(`${API_BASE_URL}/api/interview-sessions/${session.id}/next`, { 
+        const token = await getToken();
+        const res = await fetch(`${API_BASE_URL}/api/interview-sessions/${session.id}/next`, {
           method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+          },
           signal: abortController.signal
         });
         if (!res.ok) throw new Error('Failed to advance to next question');
@@ -258,9 +330,13 @@ export const useInterviewSession = (sessionIdOrInterviewId?: string) => {
       // We don't set global loading(true) here, only analytics loading
       // to prevent the main UI from blocking/showing global spinners.
       
+      const token = await getToken();
       const res = await fetch(`${API_BASE_URL}/api/interview-sessions/${session.id}/adaptive-answer`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        },
         body: JSON.stringify({ questionId, answerText, startTime, wordCount })
       });
       if (!res.ok) throw new Error('Failed to submit answer and generate analytics');
@@ -308,8 +384,13 @@ export const useInterviewSession = (sessionIdOrInterviewId?: string) => {
     const timeoutId = setTimeout(() => abortController.abort(), 35000);
     try {
       setLoading(true);
+      const token = await getToken();
       const res = await fetch(`${API_BASE_URL}/api/interview-sessions/${session.id}/skip`, { 
         method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        },
         signal: abortController.signal
       });
       if (!res.ok) throw new Error('Failed to skip question');

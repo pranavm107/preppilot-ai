@@ -17,6 +17,7 @@ const Resume: React.FC = () => {
       await uploadResume(file);
     } catch (err) {
       console.error('Failed to upload resume', err);
+      throw err;
     } finally {
       setIsUploading(false);
     }

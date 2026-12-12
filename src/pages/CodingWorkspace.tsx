@@ -1,10 +1,10 @@
-import React, { useEffect, useState, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import React, { useEffect, useState, useRef, useContext, useCallback } from 'react';
+import { useParams, useNavigate, useBlocker, UNSAFE_DataRouterContext } from 'react-router-dom';
 import { useAuth, UserButton } from '@clerk/clerk-react';
 import Editor from '@monaco-editor/react';
 import { codingFrontendService } from '../services/codingFrontendService';
 import type { CodingProblem } from '../types/coding';
-import { ArrowLeft, Play, Send, RefreshCcw, Loader2, AlertCircle, CheckCircle2, ChevronDown, Code2, Beaker, XCircle, Shield, ShieldAlert, LogOut, Terminal, Sparkles, BookOpen } from 'lucide-react';
+import { ArrowLeft, Play, Send, RefreshCcw, Loader2, AlertCircle, CheckCircle2, ChevronDown, Beaker, XCircle, Shield, ShieldAlert, LogOut, Terminal, Sparkles, Lock, Maximize2 } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, getDefaultLanguage } from '../config/codingLanguages';
 import type { CodingLanguage } from '../config/codingLanguages';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -29,6 +29,24 @@ const DifficultyBadge: React.FC<{ difficulty: string }> = ({ difficulty }) => {
       {label}
     </span>
   );
+};
+
+const DataRouterNavigationBlocker: React.FC<{
+  shouldBlock: boolean;
+  onBlock: (blocker: ReturnType<typeof useBlocker>) => void;
+}> = ({ shouldBlock, onBlock }) => {
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      shouldBlock && currentLocation.pathname !== nextLocation.pathname
+  );
+
+  useEffect(() => {
+    if (blocker.state === 'blocked') {
+      onBlock(blocker);
+    }
+  }, [blocker, onBlock]);
+
+  return null;
 };
 
 const CodingWorkspace: React.FC = () => {
@@ -74,11 +92,15 @@ const CodingWorkspace: React.FC = () => {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
-  // Integrity Session State
-  const [sessionMode, setSessionMode] = useState<CodingSessionMode>('PRACTICE');
-  const [integrityState, setIntegrityState] = useState<CodingIntegrityState>('INACTIVE');
+  // Integrity Session State (Mandatory Integrity Mode gate)
+  const [, setSessionMode] = useState<CodingSessionMode>('INTEGRITY');
+  const [integrityState, setIntegrityState] = useState<CodingIntegrityState>('CONSENT_REQUIRED');
   const [consentChecked, setConsentChecked] = useState(false);
   const [fullscreenError, setFullscreenError] = useState<string | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
+  );
+  const [isEndingSession, setIsEndingSession] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [integritySignals, setIntegritySignals] = useState<IntegritySignal[]>([]);
   const workspaceRef = useRef<HTMLDivElement>(null);
@@ -92,6 +114,34 @@ const CodingWorkspace: React.FC = () => {
   const evaluationRequestIdRef = useRef<number>(0);
   const [evaluationType, setEvaluationType] = useState<'RUN_TESTS' | 'SUBMIT' | null>(null);
 
+  const isEndingSessionRef = useRef(false);
+  const isProgrammaticFullscreenExitRef = useRef(false);
+  const integrityStateRef = useRef<CodingIntegrityState>(integrityState);
+  const enforcementStateRef = useRef<CodingEnforcementState>(enforcementState);
+  const pendingNavigationRef = useRef<string | null>(null);
+  const activeBlockerRef = useRef<ReturnType<typeof useBlocker> | null>(null);
+  const dataRouterContext = useContext(UNSAFE_DataRouterContext);
+
+  useEffect(() => {
+    integrityStateRef.current = integrityState;
+  }, [integrityState]);
+
+  useEffect(() => {
+    enforcementStateRef.current = enforcementState;
+  }, [enforcementState]);
+
+  const isSessionActive = integrityState === 'ACTIVE';
+  const isWorkspaceUnlocked = integrityState === 'ACTIVE' || integrityState === 'ENDING';
+
+  const handleNavigationBlocked = useCallback((blocker: ReturnType<typeof useBlocker>) => {
+    activeBlockerRef.current = blocker;
+    if (integrityStateRef.current === 'ACTIVE') {
+      setIntegrityState('ENDING');
+    } else {
+      blocker.proceed?.();
+    }
+  }, []);
+
   const mapSignalToWarningMsg = (signalType: string) => {
     switch (signalType) {
       case 'TAB_SWITCH': return 'Browser tab visibility changed.';
@@ -102,18 +152,53 @@ const CodingWorkspace: React.FC = () => {
     }
   };
 
-  // Fullscreen sync and detector lifecycle
+  // Fullscreen sync, Escape exit confirmation, and beforeunload protection
   useEffect(() => {
     const handleFullscreenChange = () => {
-      if (!document.fullscreenElement) {
-        // User exited fullscreen manually
-        if (integrityState === 'ACTIVE') {
-          // Handled by detector for FULLSCREEN_EXIT signal
+      const fsActive = Boolean(document.fullscreenElement);
+      setIsFullscreen(fsActive);
+
+      if (!fsActive) {
+        if (isProgrammaticFullscreenExitRef.current) {
+          isProgrammaticFullscreenExitRef.current = false;
+          return;
+        }
+        if (integrityStateRef.current === 'ACTIVE') {
+          setIntegrityState('ENDING');
         }
       }
     };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === 'Escape' &&
+        integrityStateRef.current === 'ACTIVE' &&
+        enforcementStateRef.current === 'ACTIVE'
+      ) {
+        setIntegrityState('ENDING');
+      }
+    };
+
     document.addEventListener('fullscreenchange', handleFullscreenChange);
-    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (integrityState !== 'ACTIVE') return;
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
   }, [integrityState]);
 
   useEffect(() => {
@@ -139,11 +224,16 @@ const CodingWorkspace: React.FC = () => {
                   setEnforcementState('TERMINATED');
                   // Exit fullscreen
                   if (document.fullscreenElement) {
-                    document.exitFullscreen().catch(console.error);
+                    isProgrammaticFullscreenExitRef.current = true;
+                    document.exitFullscreen().catch(console.error).finally(() => {
+                      isProgrammaticFullscreenExitRef.current = false;
+                      setIsFullscreen(Boolean(document.fullscreenElement));
+                    });
                   }
                   // Stop detection
                   detectorRef.current?.stop();
                   setIntegrityState('ENDED');
+                  integrityStateRef.current = 'ENDED';
                 } else if (s.strikeCount === 1) {
                   setEnforcementState('WARNING');
                 } else if (s.strikeCount === 2) {
@@ -341,6 +431,7 @@ const CodingWorkspace: React.FC = () => {
 
   // Handle language switch and draft state locally
   const handleLanguageChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    if (!isSessionActive || enforcementState === 'TERMINATED') return;
     hasUserChangedLanguage.current = true;
     const langId = e.target.value;
     const lang = SUPPORTED_LANGUAGES.find(l => l.id === langId);
@@ -354,7 +445,7 @@ const CodingWorkspace: React.FC = () => {
   };
 
   const handleReset = () => {
-    if (enforcementState === 'TERMINATED') return;
+    if (!isSessionActive || enforcementState === 'TERMINATED') return;
     if (window.confirm('Are you sure you want to reset the code? Your current progress will be lost.')) {
       setCode(activeLanguage.starterCode);
       setOutputState('IDLE');
@@ -363,7 +454,7 @@ const CodingWorkspace: React.FC = () => {
   };
 
   const handleRunCode = async () => {
-    if (enforcementState === 'TERMINATED') return;
+    if (!isSessionActive || enforcementState === 'TERMINATED') return;
     setIsExecuting(true);
     setOutputState('RUNNING');
     setOutputMessage('Running...');
@@ -407,7 +498,7 @@ const CodingWorkspace: React.FC = () => {
   };
 
   const handleRunTests = async () => {
-    if (enforcementState === 'TERMINATED') return;
+    if (!isSessionActive || enforcementState === 'TERMINATED') return;
     if (!slug) return;
     setIsExecuting(true);
     setOutputState('RUNNING');
@@ -447,7 +538,7 @@ const CodingWorkspace: React.FC = () => {
   };
 
   const handleSubmit = async () => {
-    if (enforcementState === 'TERMINATED') return;
+    if (!isSessionActive || enforcementState === 'TERMINATED') return;
     if (!slug) return;
     setIsExecuting(true);
     setOutputState('RUNNING');
@@ -487,7 +578,7 @@ const CodingWorkspace: React.FC = () => {
   };
 
   const handleAnalyzeCode = async () => {
-    if (enforcementState === 'TERMINATED') return;
+    if (!isSessionActive || enforcementState === 'TERMINATED') return;
     if (!slug) return;
     setIsAnalyzing(true);
     setAiAnalysis(null);
@@ -522,19 +613,8 @@ const CodingWorkspace: React.FC = () => {
     }
   };
 
-  const handleStartIntegrityFlow = () => {
-    setIntegrityState('CONSENT_REQUIRED');
-    setConsentChecked(false);
-    setFullscreenError(null);
-    setIntegritySignals([]); // clear old debug signals if any
-    setEnforcementState('ACTIVE');
-    setServerSession(null);
-    setSessionId(null);
-    setConflictSessionId(null);
-  };
-
   const handleConfirmIntegritySession = async () => {
-    if (!consentChecked) return;
+    if (!consentChecked || integrityState === 'STARTING') return;
     if (!slug) return;
     setIntegrityState('STARTING');
     setFullscreenError(null);
@@ -543,9 +623,14 @@ const CodingWorkspace: React.FC = () => {
       const token = await getToken();
       if (!token) throw new Error("Authentication failed");
 
-      if (document.fullscreenEnabled && workspaceRef.current) {
+      if (
+        document.fullscreenEnabled &&
+        workspaceRef.current &&
+        typeof workspaceRef.current.requestFullscreen === 'function'
+      ) {
         await workspaceRef.current.requestFullscreen();
-        
+        setIsFullscreen(Boolean(document.fullscreenElement));
+
         // Wait for fullscreen then hit server
         const session = await createServerIntegritySession(slug, activeLanguage.id, token);
         setSessionId(session.sessionId);
@@ -553,21 +638,47 @@ const CodingWorkspace: React.FC = () => {
         setSessionMode('INTEGRITY');
         setIntegrityState('ACTIVE');
       } else {
-        throw new Error('Fullscreen API not supported');
+        throw new Error('Fullscreen mode is unavailable in this browser.');
       }
     } catch (err: any) {
       console.error(err);
       if (document.fullscreenElement) {
-        document.exitFullscreen().catch(console.error);
+        isProgrammaticFullscreenExitRef.current = true;
+        document.exitFullscreen().catch(console.error).finally(() => {
+          isProgrammaticFullscreenExitRef.current = false;
+          setIsFullscreen(Boolean(document.fullscreenElement));
+        });
+      } else {
+        setIsFullscreen(false);
       }
-      
+
       if (err.message === 'ACTIVE_SESSION_CONFLICT') {
         setConflictSessionId(err.existingSessionId || null);
-        setIntegrityState('CONFLICT' as any);
+        setIntegrityState('CONFLICT');
       } else {
         setIntegrityState('CONSENT_REQUIRED'); // revert back so they can see the error
         setFullscreenError(err.message || 'Unable to enter fullscreen or create session. Please try again.');
       }
+    }
+  };
+
+  const handleReenterFullscreen = async () => {
+    setFullscreenError(null);
+    try {
+      if (
+        document.fullscreenEnabled &&
+        workspaceRef.current &&
+        typeof workspaceRef.current.requestFullscreen === 'function'
+      ) {
+        await workspaceRef.current.requestFullscreen();
+        setIsFullscreen(Boolean(document.fullscreenElement));
+      } else {
+        throw new Error('Fullscreen mode is unavailable in this browser.');
+      }
+    } catch (err: any) {
+      console.error('Failed to re-enter fullscreen', err);
+      setIsFullscreen(false);
+      setFullscreenError(err?.message || 'Unable to enter fullscreen. Please allow fullscreen and try again.');
     }
   };
 
@@ -588,42 +699,102 @@ const CodingWorkspace: React.FC = () => {
   };
 
   const handleCancelIntegrityFlow = () => {
-    setIntegrityState('INACTIVE');
     setFullscreenError(null);
+    if (document.fullscreenElement) {
+      isProgrammaticFullscreenExitRef.current = true;
+      document.exitFullscreen().catch(console.error).finally(() => {
+        isProgrammaticFullscreenExitRef.current = false;
+        setIsFullscreen(Boolean(document.fullscreenElement));
+      });
+    }
+    if (slug) {
+      navigate(`/coding/problem/${slug}`);
+    } else {
+      navigate('/coding');
+    }
+  };
+
+  const handleBackClick = () => {
+    if (integrityState === 'ACTIVE') {
+      pendingNavigationRef.current = slug ? `/coding/problem/${slug}` : '/coding';
+      setIntegrityState('ENDING');
+      return;
+    }
+    if (slug) {
+      navigate(`/coding/problem/${slug}`);
+    } else {
+      navigate('/coding');
+    }
   };
 
   const handleEndIntegritySession = () => {
+    if (integrityState !== 'ACTIVE' || isEndingSessionRef.current) return;
+    pendingNavigationRef.current = null;
     setIntegrityState('ENDING');
   };
 
   const handleConfirmEndSession = async () => {
-    if (sessionId) {
-      try {
-        const token = await getToken();
-        if (token) {
-          await endServerIntegritySession(sessionId, token);
-        }
-      } catch (e) {
-        console.error('Failed to end session on server', e);
-      }
-    }
+    if (isEndingSessionRef.current) return;
+    isEndingSessionRef.current = true;
+    setIsEndingSession(true);
 
-    setIntegrityState('ENDED');
-    setSessionMode('PRACTICE');
-    
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(console.error);
-    }
-    
-    setTimeout(() => {
-      setIntegrityState('INACTIVE');
-      setEnforcementState('ACTIVE');
+    try {
+      detectorRef.current?.stop();
+
+      if (sessionId) {
+        try {
+          const token = await getToken();
+          if (token) {
+            await endServerIntegritySession(sessionId, token);
+          }
+        } catch (e) {
+          console.error('Failed to end session on server', e);
+        }
+      }
+
+      setIntegrityState('ENDED');
+      integrityStateRef.current = 'ENDED';
+      setSessionMode('PRACTICE');
       setServerSession(null);
       setSessionId(null);
-    }, 500);
+
+      if (document.fullscreenElement) {
+        isProgrammaticFullscreenExitRef.current = true;
+        try {
+          await document.exitFullscreen();
+        } catch (e) {
+          console.error('Failed to exit fullscreen', e);
+        } finally {
+          isProgrammaticFullscreenExitRef.current = false;
+          setIsFullscreen(Boolean(document.fullscreenElement));
+        }
+      } else {
+        setIsFullscreen(false);
+      }
+
+      if (activeBlockerRef.current?.state === 'blocked') {
+        const blocker = activeBlockerRef.current;
+        activeBlockerRef.current = null;
+        blocker.proceed?.();
+      } else if (pendingNavigationRef.current) {
+        const target = pendingNavigationRef.current;
+        pendingNavigationRef.current = null;
+        navigate(target);
+      } else if (slug) {
+        navigate(`/coding/problem/${slug}`);
+      }
+    } finally {
+      isEndingSessionRef.current = false;
+      setIsEndingSession(false);
+    }
   };
 
   const handleCancelEndSession = () => {
+    pendingNavigationRef.current = null;
+    if (activeBlockerRef.current?.state === 'blocked') {
+      activeBlockerRef.current.reset?.();
+      activeBlockerRef.current = null;
+    }
     setIntegrityState('ACTIVE');
   };
 
@@ -653,12 +824,18 @@ const CodingWorkspace: React.FC = () => {
 
   return (
     <div ref={workspaceRef} className="h-full w-full bg-slate-950 flex flex-col overflow-hidden text-slate-300 relative">
+      {dataRouterContext && (
+        <DataRouterNavigationBlocker
+          shouldBlock={integrityState === 'ACTIVE'}
+          onBlock={handleNavigationBlocked}
+        />
+      )}
       
       {/* GLOBAL WORKSPACE HEADER */}
       <div className="h-11 sm:h-12 border-b border-slate-800 flex items-center justify-between px-3 md:px-4 shrink-0 bg-slate-900/90 backdrop-blur z-20 w-full min-w-0 gap-2">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button 
-            onClick={() => navigate(`/coding/problem/${slug}`)}
+            onClick={handleBackClick}
             className="flex items-center gap-1.5 text-slate-400 hover:text-white transition-colors text-xs font-medium px-2 py-1 rounded hover:bg-slate-800 shrink-0"
             title="Back to Problem Overview"
           >
@@ -676,7 +853,7 @@ const CodingWorkspace: React.FC = () => {
             <select
               value={activeLanguage.id}
               onChange={handleLanguageChange}
-              disabled={enforcementState === 'TERMINATED'}
+              disabled={!isSessionActive || enforcementState === 'TERMINATED'}
               className="appearance-none bg-slate-800 text-xs font-medium text-white pl-2.5 pr-6 py-1 rounded border border-slate-700 outline-none focus:border-blue-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed h-7 sm:h-8"
             >
               {SUPPORTED_LANGUAGES.map(lang => (
@@ -688,27 +865,18 @@ const CodingWorkspace: React.FC = () => {
 
           <button
             onClick={handleReset}
-            disabled={enforcementState === 'TERMINATED'}
+            disabled={!isSessionActive || enforcementState === 'TERMINATED'}
             className="flex items-center gap-1 text-slate-400 hover:text-white text-xs font-medium transition-colors px-2 py-1 rounded hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed h-7 sm:h-8"
             title="Reset to starter code"
           >
             <RefreshCcw size={12} /> <span className="hidden md:inline">Reset</span>
           </button>
 
-          {/* INTEGRITY MODE ENTRY */}
-          {integrityState === 'INACTIVE' && (
-            <button
-              onClick={handleStartIntegrityFlow}
-              className="flex items-center gap-1 px-2.5 py-1 bg-indigo-600/20 text-indigo-400 border border-indigo-500/30 hover:bg-indigo-600/30 text-xs font-medium rounded transition-colors h-7 sm:h-8"
-            >
-              <Shield size={12} />
-              <span className="hidden sm:inline">Integrity Mode</span>
-            </button>
-          )}
-          {integrityState === 'ACTIVE' && (
+          {(integrityState === 'ACTIVE' || integrityState === 'ENDING') && (
             <button
               onClick={handleEndIntegritySession}
-              className="flex items-center gap-1 px-2.5 py-1 bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 hover:text-white text-xs font-medium rounded transition-colors h-7 sm:h-8"
+              disabled={isEndingSession}
+              className="flex items-center gap-1 px-2.5 py-1 bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 hover:text-white text-xs font-medium rounded transition-colors h-7 sm:h-8 disabled:opacity-50"
             >
               <LogOut size={12} />
               <span className="hidden sm:inline">End Session</span>
@@ -745,12 +913,34 @@ const CodingWorkspace: React.FC = () => {
         </div>
       </div>
 
-      {integrityState === 'ACTIVE' && (
-        <div className="h-7 bg-indigo-950/80 border-b border-indigo-900/50 flex items-center justify-between px-3 text-indigo-300 text-xs font-medium shrink-0">
-          <div className="flex items-center text-xs">
-            <Shield size={12} className="mr-1.5" />
-            ● Integrity Mode Active
+      {(integrityState === 'ACTIVE' || integrityState === 'ENDING') && (
+        <div className="min-h-7 py-1 bg-indigo-950/80 border-b border-indigo-900/50 flex flex-wrap items-center justify-between px-3 text-indigo-300 text-xs font-medium shrink-0 gap-2">
+          <div className="flex items-center gap-2 text-xs">
+            <Shield size={12} className="shrink-0" />
+            <span>● Integrity Mode Active</span>
+            {isFullscreen ? (
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950/60 text-emerald-300 border border-emerald-800/50">
+                Fullscreen Active
+              </span>
+            ) : (
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-950/60 text-amber-300 border border-amber-800/50">
+                  Fullscreen Exited
+                </span>
+                <button
+                  type="button"
+                  onClick={handleReenterFullscreen}
+                  className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white transition-colors"
+                >
+                  <Maximize2 size={10} />
+                  Re-enter Fullscreen
+                </button>
+              </div>
+            )}
           </div>
+          {fullscreenError && (
+            <span className="text-[11px] text-amber-300">{fullscreenError}</span>
+          )}
           {import.meta.env.DEV && (
             <div className="text-[10px] bg-slate-900 px-1.5 py-0.5 rounded border border-indigo-900">
               Dev: {integritySignals.length} signals
@@ -894,30 +1084,43 @@ const CodingWorkspace: React.FC = () => {
                 : mobileTab === 'CODE' ? 'calc(100% - 40px)' : '50%'
             }}
           >
-            <Editor
-              height="100%"
-              language={activeLanguage.monacoLanguage}
-              value={code}
-              onChange={(val) => setCode(val || '')}
-              beforeMount={handleEditorWillMount}
-              onMount={handleEditorDidMount}
-              theme="preppilot-dark"
-              options={{
-                minimap: { enabled: false },
-                fontSize: settings?.coding?.editorFontSize || 13,
-                lineHeight: 20,
-                fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
-                padding: { top: 12, bottom: 12 },
-                scrollBeyondLastLine: false,
-                smoothScrolling: true,
-                cursorBlinking: "smooth",
-                wordWrap: "off",
-                tabSize: settings?.coding?.tabSize || 4,
-                insertSpaces: true,
-                renderWhitespace: "selection",
-                bracketPairColorization: { enabled: true }
-              }}
-            />
+            {isWorkspaceUnlocked ? (
+              <Editor
+                height="100%"
+                language={activeLanguage.monacoLanguage}
+                value={code}
+                onChange={(val) => setCode(val || '')}
+                beforeMount={handleEditorWillMount}
+                onMount={handleEditorDidMount}
+                theme="preppilot-dark"
+                options={{
+                  minimap: { enabled: false },
+                  fontSize: settings?.coding?.editorFontSize || 13,
+                  lineHeight: 20,
+                  fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+                  padding: { top: 12, bottom: 12 },
+                  scrollBeyondLastLine: false,
+                  smoothScrolling: true,
+                  cursorBlinking: "smooth",
+                  wordWrap: "off",
+                  tabSize: settings?.coding?.tabSize || 4,
+                  insertSpaces: true,
+                  renderWhitespace: "selection",
+                  bracketPairColorization: { enabled: true }
+                }}
+              />
+            ) : (
+              <div
+                data-testid="editor-locked"
+                className="h-full w-full flex flex-col items-center justify-center bg-slate-950/90 text-slate-400 p-6 text-center select-none"
+              >
+                <Lock className="w-8 h-8 text-indigo-400 mb-3" />
+                <p className="text-sm font-medium text-slate-200 mb-1">Coding Workspace Locked</p>
+                <p className="text-xs text-slate-400 max-w-sm">
+                  Accept the Integrity Mode rules and start your proctored session to unlock the editor and execution controls.
+                </p>
+              </div>
+            )}
           </div>
 
           {/* HORIZONTAL SPLITTER (Desktop only) */}
@@ -977,7 +1180,7 @@ const CodingWorkspace: React.FC = () => {
 
             <div className="flex items-center gap-1.5 shrink-0">
               <button
-                disabled={isExecuting || enforcementState === 'TERMINATED' || enforcementState === 'WARNING' || enforcementState === 'FINAL_WARNING'}
+                disabled={!isSessionActive || isExecuting || enforcementState === 'TERMINATED' || enforcementState === 'WARNING' || enforcementState === 'FINAL_WARNING'}
                 onClick={handleRunCode}
                 aria-busy={isExecuting && activeTab === 'CONSOLE'}
                 className="flex items-center gap-1 h-7 px-2 sm:px-2.5 bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0 focus-visible:ring-1 focus-visible:ring-emerald-400 focus:outline-none"
@@ -987,7 +1190,7 @@ const CodingWorkspace: React.FC = () => {
                 <span className="hidden sm:inline">Run</span>
               </button>
               <button
-                disabled={isExecuting || enforcementState === 'TERMINATED' || enforcementState === 'WARNING' || enforcementState === 'FINAL_WARNING'}
+                disabled={!isSessionActive || isExecuting || enforcementState === 'TERMINATED' || enforcementState === 'WARNING' || enforcementState === 'FINAL_WARNING'}
                 onClick={handleRunTests}
                 aria-busy={isExecuting && activeTab === 'TESTS'}
                 className="flex items-center gap-1 h-7 px-2 sm:px-2.5 bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0 focus-visible:ring-1 focus-visible:ring-blue-400 focus:outline-none"
@@ -997,7 +1200,7 @@ const CodingWorkspace: React.FC = () => {
                 <span className="hidden sm:inline">Test</span>
               </button>
               <button
-                disabled={isAnalyzing || isExecuting || enforcementState === 'TERMINATED' || enforcementState === 'WARNING' || enforcementState === 'FINAL_WARNING'}
+                disabled={!isSessionActive || isAnalyzing || isExecuting || enforcementState === 'TERMINATED' || enforcementState === 'WARNING' || enforcementState === 'FINAL_WARNING'}
                 onClick={handleAnalyzeCode}
                 aria-busy={isAnalyzing}
                 className="flex items-center gap-1 h-7 px-2 sm:px-2.5 bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0 focus-visible:ring-1 focus-visible:ring-purple-400 focus:outline-none"
@@ -1007,7 +1210,7 @@ const CodingWorkspace: React.FC = () => {
                 <span className="hidden md:inline">AI Review</span>
               </button>
               <button
-                disabled={isExecuting || enforcementState === 'TERMINATED' || enforcementState === 'WARNING' || enforcementState === 'FINAL_WARNING'}
+                disabled={!isSessionActive || isExecuting || enforcementState === 'TERMINATED' || enforcementState === 'WARNING' || enforcementState === 'FINAL_WARNING'}
                 onClick={handleSubmit}
                 aria-busy={isExecuting && activeTab === 'TESTS' && outputMessage.includes('Evaluat')}
                 className="flex items-center gap-1 h-7 px-3 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-xs shrink-0 focus-visible:ring-1 focus-visible:ring-white focus:outline-none"
@@ -1314,22 +1517,28 @@ const CodingWorkspace: React.FC = () => {
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.96 }}
               className="bg-slate-900 border border-slate-700 rounded-xl max-w-sm w-full shadow-2xl p-5"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="end-session-modal-title"
             >
-              <h2 className="text-base font-bold text-white mb-1.5">End Integrity Session?</h2>
+              <h2 id="end-session-modal-title" className="text-base font-bold text-white mb-1.5">End Integrity Session?</h2>
               <p className="text-xs text-slate-400 mb-4 leading-relaxed">
-                Your integrity session will end and you will return to Practice Mode. Your code is preserved.
+                Your coding session is currently active. Ending Integrity Mode will terminate the assessment session. Your saved progress will be retained.
               </p>
               <div className="flex justify-end gap-2">
                 <button
                   onClick={handleCancelEndSession}
-                  className="px-3.5 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:bg-slate-800 transition-colors"
+                  disabled={isEndingSession}
+                  className="px-3.5 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:bg-slate-800 transition-colors disabled:opacity-50"
                 >
-                  Keep Session
+                  Continue Coding
                 </button>
                 <button
                   onClick={handleConfirmEndSession}
-                  className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-700 hover:bg-slate-600 text-white transition-colors"
+                  disabled={isEndingSession}
+                  className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white transition-colors disabled:opacity-50 flex items-center gap-1.5"
                 >
+                  {isEndingSession && <Loader2 size={12} className="animate-spin" />}
                   End Session
                 </button>
               </div>

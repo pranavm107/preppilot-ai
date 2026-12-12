@@ -47,6 +47,7 @@ export const InterviewSessionView: React.FC<Props> = ({ interviewId }) => {
     currentQuestion,
     currentAnswer,
     elapsedSeconds,
+    saveStatus,
     isPaused,
     updateAnswer,
     nextQuestion,
@@ -194,7 +195,7 @@ export const InterviewSessionView: React.FC<Props> = ({ interviewId }) => {
                     <AnswerEditor
                       value={currentAnswer + (interimTranscript ? (currentAnswer && !currentAnswer.endsWith(' ') ? ' ' : '') + interimTranscript : '')}
                       onChange={updateAnswer}
-                      saveStatus={'saved'}
+                      saveStatus={saveStatus}
                       disabled={isPaused}
                     />
                   </div>

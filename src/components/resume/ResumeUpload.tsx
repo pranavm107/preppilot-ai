@@ -66,10 +66,21 @@ export const ResumeUpload: React.FC<ResumeUploadProps> = ({ onUpload, isUploadin
     try {
       setStatus('uploading');
       await onUpload(file);
-    } catch {
+    } catch (err: any) {
       setStatus('error');
-      setErrorMessage("Upload failed. Please try again.");
-      setTimeout(() => setStatus('idle'), 4000);
+      const raw = err?.message || (typeof err === 'string' ? err : '');
+      if (
+        raw.includes('fetch') ||
+        raw.includes('storage') ||
+        raw.includes('network') ||
+        raw.includes('StorageUnknownError') ||
+        raw.includes('ERR_NAME_NOT_RESOLVED')
+      ) {
+        setErrorMessage("Resume storage is temporarily unreachable. You can continue by selecting an existing resume or pasting text in Smart Interview Setup.");
+      } else {
+        setErrorMessage(raw || "Upload failed. Please try again.");
+      }
+      setTimeout(() => setStatus('idle'), 6000);
     }
   }, [onUpload]);
 

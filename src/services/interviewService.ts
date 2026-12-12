@@ -6,6 +6,7 @@ import {
   query,
   where,
   updateDoc,
+  setDoc,
   serverTimestamp,
   writeBatch,
   orderBy,
@@ -227,7 +228,21 @@ export const getQuestions = async (interviewId: string): Promise<InterviewQuesti
       orderBy('order', 'asc')
     );
     const querySnapshot = await getDocs(q);
-    return querySnapshot.docs.map(doc => doc.data() as InterviewQuestion);
+    if (!querySnapshot.empty) {
+      return querySnapshot.docs.map(doc => doc.data() as InterviewQuestion);
+    }
+
+    // Fallback: Check if questions array exists on the parent interview document
+    const interviewRef = doc(db, 'interviews', interviewId);
+    const interviewSnap = await getDoc(interviewRef);
+    if (interviewSnap.exists()) {
+      const data = interviewSnap.data() as Interview;
+      if (Array.isArray(data.questions) && data.questions.length > 0) {
+        return data.questions as InterviewQuestion[];
+      }
+    }
+
+    return [];
   } catch (error) {
     console.error('Error fetching questions:', error);
     throw error;
@@ -237,12 +252,52 @@ export const getQuestions = async (interviewId: string): Promise<InterviewQuesti
 export const saveAnswer = async (interviewId: string, questionId: string, answer: string, answerDuration: number): Promise<void> => {
   try {
     const questionRef = doc(db, 'interviews', interviewId, 'questions', questionId);
-    
-    await updateDoc(questionRef, {
+    const questionSnap = await getDoc(questionRef);
+
+    if (questionSnap.exists()) {
+      await updateDoc(questionRef, {
+        answer,
+        answerDuration,
+        status: 'answered'
+      });
+      return;
+    }
+
+    // Fallback: If questions are stored directly in the interview document array (e.g. AI generated interviews)
+    const interviewRef = doc(db, 'interviews', interviewId);
+    const interviewSnap = await getDoc(interviewRef);
+
+    if (interviewSnap.exists()) {
+      const interviewData = interviewSnap.data() as Interview;
+      const questions = interviewData.questions || [];
+      const qIndex = questions.findIndex((q: any) => q.id === questionId);
+
+      if (qIndex !== -1) {
+        const updatedQuestions = [...questions];
+        updatedQuestions[qIndex] = {
+          ...updatedQuestions[qIndex],
+          answer,
+          answerDuration,
+          status: 'answered'
+        };
+
+        await updateDoc(interviewRef, {
+          questions: updatedQuestions,
+          updatedAt: serverTimestamp()
+        });
+        return;
+      }
+    }
+
+    // If neither exists, attempt setDoc on subcollection with merge so we don't throw "No document to update"
+    await setDoc(questionRef, {
+      id: questionId,
+      interviewId,
       answer,
       answerDuration,
-      status: 'answered'
-    });
+      status: 'answered',
+      updatedAt: serverTimestamp()
+    }, { merge: true });
   } catch (error) {
     console.error('Error saving answer:', error);
     throw error;

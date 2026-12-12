@@ -251,6 +251,9 @@ export const generateInterviewQuestions = async (req: Request, res: Response) =>
       return res.status(400).json({ error: 'Missing required fields: company, role, or questionCount' });
     }
 
+    const authReq = req as any;
+    const userId = authReq.auth?.userId || authReq.auth?.()?.userId;
+
     const questions = await generateQuestions({
       company,
       role,
@@ -258,7 +261,7 @@ export const generateInterviewQuestions = async (req: Request, res: Response) =>
       difficulty: difficulty || 'Medium',
       skills,
       questionCount
-    });
+    }, userId);
 
     res.json(questions);
   } catch (error: any) {
@@ -509,26 +512,62 @@ export const analyzeSmartSetupController = async (req: Request, res: Response) =
     const authReq = req as any;
     const userId = authReq.auth?.userId || authReq.auth?.()?.userId;
     if (!userId) {
-      return res.status(401).json({ error: 'Unauthorized' });
+      return res.status(401).json({
+        success: false,
+        error: {
+          code: 'UNAUTHORIZED',
+          message: 'Unauthorized'
+        }
+      });
     }
 
-    const { resumeId, jobDescription } = req.body;
+    const { resumeId, jobDescription, resumeText: clientResumeText } = req.body;
+    const hasJobDescription = typeof jobDescription === 'string' && jobDescription.trim().length > 0;
     let resumeText: string | null = null;
     
     if (resumeId) {
       const resumeDoc = await db.collection('resumes').doc(resumeId).get();
-      if (resumeDoc.exists && resumeDoc.data()?.userId === userId) {
-        // Find text content, inside analysis.parsedText or analysis.normalizedText
+      if (!resumeDoc.exists || resumeDoc.data()?.userId !== userId) {
+        if (!hasJobDescription && !clientResumeText) {
+          return res.status(400).json({
+            success: false,
+            error: {
+              code: 'INVALID_RESUME_ID',
+              message: 'The selected resume could not be found or does not belong to your account. Please select a valid resume or provide a job description.'
+            }
+          });
+        }
+      } else {
         const data = resumeDoc.data();
         resumeText = data?.analysis?.parsedText || data?.analysis?.normalizedText || null;
+        if (!resumeText && !hasJobDescription && !clientResumeText) {
+          return res.status(400).json({
+            success: false,
+            error: {
+              code: 'RESUME_TEXT_MISSING',
+              message: 'The selected resume does not have extracted text. Please re-upload or reprocess your resume in Resume Manager, or provide a job description.'
+            }
+          });
+        }
       }
     }
+
+    // Safe fallback to client-pasted resume text if no stored text exists
+    if (!resumeText && typeof clientResumeText === 'string' && clientResumeText.trim().length > 0) {
+      resumeText = clientResumeText.trim().slice(0, 50000);
+    }
     
-    if (!resumeText && !jobDescription) {
-      return res.status(400).json({ error: 'Must provide either a valid resume ID or job description.' });
+    if (!resumeText && !hasJobDescription) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'MISSING_INPUT',
+          message: 'Must provide either a valid resume with extracted text or a job description.'
+        }
+      });
     }
 
-    const result = await analyzeSmartSetup(resumeText, jobDescription || null);
+    const result = await analyzeSmartSetup(resumeText, hasJobDescription ? jobDescription.trim() : null, userId);
 
     res.json({
       success: true,

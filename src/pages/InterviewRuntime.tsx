@@ -398,12 +398,19 @@ const InterviewRuntime: React.FC = () => {
                 />
 
                 {voice.connectionStatus === 'error' && (
-                  <div className="mt-4 flex flex-col sm:flex-row items-center gap-3 bg-rose-50 p-4 rounded-xl border border-rose-100">
-                    <p className="text-rose-700 font-medium text-xs sm:text-sm">Voice is currently unavailable.</p>
-                    <div className="flex gap-2">
+                  <div className="mt-4 flex flex-col sm:flex-row items-center justify-between gap-3 bg-rose-50 p-4 rounded-xl border border-rose-100">
+                    <div className="flex flex-col gap-0.5">
+                      <p className="text-rose-800 font-semibold text-xs sm:text-sm">
+                        {voice.micPermissionDenied ? 'Microphone Permission Denied' : 'Voice Unavailable'}
+                      </p>
+                      <p className="text-rose-600 text-xs leading-relaxed">
+                        {voice.voiceError || 'Could not connect to microphone. You can continue typing your response or check permissions.'}
+                      </p>
+                    </div>
+                    <div className="flex gap-2 shrink-0">
                       <button 
                         onClick={() => { voice.stopVoice(); setIsVoiceMode(false); }}
-                        className="px-4 py-1.5 bg-blue-600 text-white rounded-lg text-xs sm:text-sm font-medium hover:bg-blue-700 transition-colors"
+                        className="px-4 py-1.5 bg-blue-600 text-white rounded-lg text-xs sm:text-sm font-medium hover:bg-blue-700 transition-colors shadow-sm"
                       >
                         Continue with Text
                       </button>
