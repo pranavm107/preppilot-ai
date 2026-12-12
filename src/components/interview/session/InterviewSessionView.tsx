@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '@clerk/clerk-react';
 import { useInterviewSession } from '../../../hooks/useInterviewSession';
 import {
   InterviewHeader,
@@ -34,6 +35,7 @@ interface Props {
 
 export const InterviewSessionView: React.FC<Props> = ({ interviewId }) => {
   const navigate = useNavigate();
+  const { getToken } = useAuth();
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
   const [showFinishConfirm, setShowFinishConfirm] = useState(false);
   const [isFinishing, setIsFinishing] = useState(false);
@@ -65,17 +67,19 @@ export const InterviewSessionView: React.FC<Props> = ({ interviewId }) => {
   // Handle video upload when blob is ready
   useEffect(() => {
     if (webcam.videoBlob && interview) {
-      interviewService.uploadInterviewVideo(webcam.videoBlob, interview.id)
-        .then((url) => {
+      getToken()
+        .then((token) => interviewService.uploadInterviewVideo(webcam.videoBlob!, interview.id, token))
+        .then(({ storagePath }) => {
           return interviewService.saveVideoMetadata(interview.id, {
-            videoUrl: url,
+            storagePath,
+            videoUrl: '',
             videoSize: webcam.videoBlob!.size,
             videoDuration: elapsedSeconds
           });
         })
         .catch(console.error);
     }
-  }, [webcam.videoBlob, interview?.id]); // Note: intentional dependency on just ID/Blob
+  }, [webcam.videoBlob, interview?.id, getToken]); // Note: intentional dependency on just ID/Blob
 
   // Synchronize pause/resume
   useEffect(() => {

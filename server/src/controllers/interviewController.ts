@@ -5,9 +5,15 @@ import { InterviewSettings } from '../types/interview';
 import { generateQuestions } from '../services/interviewQuestionService';
 import { getSuggestedInterview } from '../services/interviewRecommendationService';
 import { SuggestedInterviewRequestSchema, SuggestedInterviewValidationSchema } from '../types/recommendation';
-import { requireAuth } from '@clerk/express';
+import { requireAuth, getAuth } from '@clerk/express';
 import { db } from '../config/firebaseAdmin';
 import { logger } from '../utils/logger';
+import { isSupabaseAdminConfigured } from '../config/supabaseAdmin';
+import {
+  uploadRecordingObject,
+  createRecordingSignedUrl,
+  DEFAULT_SIGNED_URL_TTL_SECONDS,
+} from '../services/storageService';
 
 export const generateNewInterview = async (req: Request, res: Response) => {
   try {
@@ -99,6 +105,11 @@ export const generateNewInterview = async (req: Request, res: Response) => {
       }
     }
 
+    const normalizedDifficulty =
+      typeof difficulty === 'string'
+        ? (difficulty.toUpperCase() as 'EASY' | 'MEDIUM' | 'HARD')
+        : undefined;
+
     const settings: InterviewSettings = {
       durationMinutes: durationMinutes || 45,
       totalQuestions: finalQuestions,
@@ -106,6 +117,7 @@ export const generateNewInterview = async (req: Request, res: Response) => {
       targetRole: finalRole,
       candidateExperienceLevel: finalExperience as any,
       interviewType: (interviewType || 'Mixed') as any,
+      ...(normalizedDifficulty && { difficulty: normalizedDifficulty }),
       ...(atsScore !== undefined && { atsScore })
     };
 
@@ -581,6 +593,188 @@ export const analyzeSmartSetupController = async (req: Request, res: Response) =
         code: 'SMART_SETUP_FAILED',
         message: error.message || 'Failed to analyze smart setup.'
       }
+    });
+  }
+};
+
+export const uploadRecordingHandler = async (req: Request, res: Response) => {
+  try {
+    const auth = getAuth(req);
+    const userId = auth?.userId;
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        code: 'UNAUTHORIZED',
+        message: 'Authentication required.',
+      });
+    }
+
+    const { id: interviewId } = req.params;
+    if (!interviewId) {
+      return res.status(400).json({
+        success: false,
+        code: 'BAD_REQUEST',
+        message: 'Interview ID is required.',
+      });
+    }
+
+    const interviewRef = db.collection('interviews').doc(interviewId as string);
+    const interviewSnap = await interviewRef.get();
+    if (!interviewSnap.exists) {
+      return res.status(404).json({
+        success: false,
+        code: 'NOT_FOUND',
+        message: 'Interview not found.',
+      });
+    }
+
+    const data = interviewSnap.data();
+    if (data?.userId !== userId) {
+      return res.status(403).json({
+        success: false,
+        code: 'FORBIDDEN',
+        message: 'Unauthorized access to interview.',
+      });
+    }
+
+    if (!isSupabaseAdminConfigured()) {
+      return res.status(503).json({
+        success: false,
+        code: 'SUPABASE_SERVICE_KEY_MISSING',
+        message: 'Server storage service key is not configured.',
+      });
+    }
+
+    const body = req.body;
+    if (!Buffer.isBuffer(body) || body.length === 0) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_FILE',
+        message: 'A non-empty recording payload is required.',
+      });
+    }
+
+    const contentType =
+      typeof req.headers['content-type'] === 'string' && req.headers['content-type'].startsWith('video/')
+        ? req.headers['content-type']
+        : 'video/webm';
+
+    const storagePath = await uploadRecordingObject(userId, interviewId as string, body, contentType);
+    await interviewRef.update({
+      storagePath,
+      updatedAt: new Date().toISOString(),
+    });
+
+    const signedUrl = await createRecordingSignedUrl(
+      userId,
+      interviewId as string,
+      storagePath,
+      DEFAULT_SIGNED_URL_TTL_SECONDS
+    );
+
+    return res.status(201).json({
+      success: true,
+      storagePath,
+      signedUrl,
+      expiresInSeconds: DEFAULT_SIGNED_URL_TTL_SECONDS,
+    });
+  } catch (error: any) {
+    logger.error({
+      event: 'recording_upload_failed',
+      errorCode: error?.code,
+      message: error?.message || String(error),
+    });
+    const statusCode =
+      error?.code === 'FORBIDDEN' ? 403 :
+      error?.code === 'INVALID_STORAGE_PATH' ? 400 : 500;
+    return res.status(statusCode).json({
+      success: false,
+      code: error?.code || 'RECORDING_UPLOAD_FAILED',
+      message: error?.message || 'Failed to upload interview recording.',
+    });
+  }
+};
+
+export const getRecordingPlaybackUrlHandler = async (req: Request, res: Response) => {
+  try {
+    const auth = getAuth(req);
+    const userId = auth?.userId;
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        code: 'UNAUTHORIZED',
+        message: 'Authentication required.',
+      });
+    }
+
+    const { id: interviewId } = req.params;
+    if (!interviewId) {
+      return res.status(400).json({
+        success: false,
+        code: 'BAD_REQUEST',
+        message: 'Interview ID is required.',
+      });
+    }
+
+    const interviewSnap = await db.collection('interviews').doc(interviewId as string).get();
+    if (!interviewSnap.exists) {
+      return res.status(404).json({
+        success: false,
+        code: 'NOT_FOUND',
+        message: 'Interview not found.',
+      });
+    }
+
+    const data = interviewSnap.data();
+    if (data?.userId !== userId) {
+      return res.status(403).json({
+        success: false,
+        code: 'FORBIDDEN',
+        message: 'Unauthorized access to interview.',
+      });
+    }
+
+    const storagePathOrLegacy = data?.storagePath || data?.videoUrl;
+    if (!storagePathOrLegacy) {
+      return res.status(404).json({
+        success: false,
+        code: 'RECORDING_NOT_FOUND',
+        message: 'No recording found for this interview.',
+      });
+    }
+
+    if (!isSupabaseAdminConfigured()) {
+      return res.status(503).json({
+        success: false,
+        code: 'SUPABASE_SERVICE_KEY_MISSING',
+        message: 'Server storage service key is not configured.',
+      });
+    }
+
+    const signedUrl = await createRecordingSignedUrl(
+      userId,
+      interviewId as string,
+      storagePathOrLegacy,
+      DEFAULT_SIGNED_URL_TTL_SECONDS
+    );
+
+    return res.status(200).json({
+      success: true,
+      signedUrl,
+      storagePath: data?.storagePath || null,
+      expiresInSeconds: DEFAULT_SIGNED_URL_TTL_SECONDS,
+    });
+  } catch (error: any) {
+    logger.error({
+      event: 'recording_playback_url_failed',
+      errorCode: error?.code,
+      message: error?.message || String(error),
+    });
+    const statusCode = error?.code === 'FORBIDDEN' ? 403 : 500;
+    return res.status(statusCode).json({
+      success: false,
+      code: error?.code || 'SIGNED_URL_FAILED',
+      message: error?.message || 'Failed to generate recording playback URL.',
     });
   }
 };

@@ -14,6 +14,7 @@ import { ReplayError } from '../components/replay/ReplayError';
 import { ReplayEmpty } from '../components/replay/ReplayEmpty';
 
 import { API_BASE_URL } from '../config/api';
+import { getRecordingPlaybackUrl } from '../services/interviewService';
 
 const fetchReplaySession = async (sessionId: string, token: string): Promise<ReplaySession> => {
   const response = await fetch(`${API_BASE_URL}/api/interview-sessions/${sessionId}/replay`, {
@@ -34,6 +35,7 @@ export default function InterviewReplay() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [bookmarkError, setBookmarkError] = useState('');
+  const [recordingUrl, setRecordingUrl] = useState<string | null>(null);
   
   const [currentQuestionId, setCurrentQuestionId] = useState<string | null>(null);
   const [playerState, setPlayerState] = useState<ReplayPlayerState>({
@@ -49,9 +51,18 @@ export default function InterviewReplay() {
   useEffect(() => {
     if (!sessionId || !userId) return;
     setLoading(true);
-    getToken().then(token => {
+    getToken().then(async token => {
       if (!token) throw new Error('No authentication token available');
-      return fetchReplaySession(sessionId, token);
+      const data = await fetchReplaySession(sessionId, token);
+      const targetInterviewId = (data.metadata as any)?.interviewId || sessionId;
+      try {
+        const signedUrl = await getRecordingPlaybackUrl(targetInterviewId, token);
+        setRecordingUrl(signedUrl);
+      } catch {
+        // Optional recording: text/transcript replay continues without video
+        setRecordingUrl(null);
+      }
+      return data;
     })
       .then(data => {
         setSession(data);
@@ -217,6 +228,17 @@ export default function InterviewReplay() {
                 onSeek={handleSeek} 
               />
             </div>
+
+            {recordingUrl && (
+              <div className="shrink-0 bg-black rounded-xl overflow-hidden border border-slate-200/90 dark:border-slate-800">
+                <video
+                  src={recordingUrl}
+                  controls
+                  className="w-full max-h-56 object-contain"
+                  data-testid="replay-recording-video"
+                />
+              </div>
+            )}
 
             <div className="shrink-0">
               <ReplayPlayer 

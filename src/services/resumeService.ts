@@ -11,82 +11,101 @@ import {
   increment
 } from 'firebase/firestore';
 import { db } from '../config/firebase.config';
-import { supabase } from '../config/supabase';
+import { API_BASE_URL } from '../config/api';
 import type { Resume } from '../types';
 
-export const uploadResumeFile = async (file: File, userId: string, resumeId: string): Promise<string> => {
-  if (!file) throw new Error("File is undefined");
-  if (!userId) throw new Error("userId is undefined");
-  if (!resumeId) throw new Error("resumeId is undefined");
+export const uploadResumeFile = async (
+  file: File,
+  userId: string,
+  resumeId: string,
+  token?: string | null
+): Promise<string> => {
+  if (!file) throw new Error('File is undefined');
+  if (!userId) throw new Error('userId is undefined');
+  if (!resumeId) throw new Error('resumeId is undefined');
+  if (!token) throw new Error('Authentication token is required to upload a resume.');
 
-  const storagePath = `${userId}/${resumeId}.pdf`;
-  
-  console.log("Bucket:", "resumes");
-  console.log("Storage Path:", storagePath);
-  console.log("File:", file);
-  console.log("File Name:", file.name);
-  console.log("File Size:", file.size);
+  const response = await fetch(
+    `${API_BASE_URL}/api/resumes/upload?resumeId=${encodeURIComponent(resumeId)}`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': file.type || 'application/pdf',
+        Authorization: `Bearer ${token}`,
+      },
+      body: file,
+    }
+  );
 
-  const { data, error } = await supabase.storage
-    .from("resumes")
-    .upload(storagePath, file, {
-      contentType: "application/pdf",
-      upsert: false
-    });
-
-  if (error) {
-    console.error(error);
-    throw error;
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data?.storagePath) {
+    throw new Error(data?.message || 'Failed to upload resume to secure storage.');
   }
-  
-  console.log(data);
-  return storagePath;
+
+  return data.storagePath;
 };
 
-export const getPublicResumeUrl = (storagePath: string): string => {
-  const { data } = supabase.storage
-    .from('resumes')
-    .getPublicUrl(storagePath);
-  return data.publicUrl;
-};
+export const getSignedResumeUrl = async (
+  resumeId: string,
+  token?: string | null
+): Promise<string> => {
+  if (!resumeId) throw new Error('resumeId is required');
+  if (!token) throw new Error('Authentication token is required to access resume.');
 
-export const getSignedResumeUrl = async (storagePath: string): Promise<string> => {
-  const { data, error } = await supabase.storage
-    .from('resumes')
-    .createSignedUrl(storagePath, 3600); // 1 hour expiry
-  if (error || !data?.signedUrl) {
-    throw new Error('Failed to create signed URL for resume');
+  const response = await fetch(
+    `${API_BASE_URL}/api/resumes/${encodeURIComponent(resumeId)}/signed-url`,
+    {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    }
+  );
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data?.signedUrl) {
+    throw new Error(data?.message || 'Failed to create signed URL for resume');
   }
   return data.signedUrl;
 };
 
-export const deleteResumeFile = async (storagePath: string): Promise<void> => {
-  const { error } = await supabase.storage
-    .from('resumes')
-    .remove([storagePath]);
-    
-  if (error) {
-    console.warn("Could not delete object from Supabase storage, might not exist.", error);
+export const deleteResumeFile = async (
+  resumeId: string,
+  token?: string | null
+): Promise<void> => {
+  if (!token) {
+    throw new Error('Authentication token is required to delete resume.');
+  }
+  const response = await fetch(
+    `${API_BASE_URL}/api/resumes/${encodeURIComponent(resumeId)}`,
+    {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    }
+  );
+  if (!response.ok && response.status !== 404) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data?.message || 'Failed to delete resume from secure storage.');
   }
 };
 
 export const createResume = async (
   userId: string,
   file: File,
-  title?: string
+  title?: string,
+  token?: string | null
 ): Promise<Resume> => {
   try {
     const resumesRef = collection(db, 'resumes');
     const newResumeRef = doc(resumesRef);
     const resumeId = newResumeRef.id;
 
-    // 1. Upload to Supabase Storage
-    const storagePath = await uploadResumeFile(file, userId, resumeId);
-    
-    // 2. Get Public URL
-    const fileUrl = getPublicResumeUrl(storagePath);
+    // 1. Upload to private Supabase Storage via authenticated backend
+    const storagePath = await uploadResumeFile(file, userId, resumeId, token);
 
-    // 3. Determine if it's the first resume
+    // 2. Determine if it's the first resume
     const userRef = doc(db, 'users', userId);
     const userSnap = await getDoc(userRef);
     let isFirstResume = true;
@@ -97,7 +116,7 @@ export const createResume = async (
       }
     }
 
-    // 4. Create Resume doc in Firestore
+    // 3. Create Resume doc in Firestore (no public URL stored)
     const newResume: Resume = {
       id: resumeId,
       userId,
@@ -107,7 +126,7 @@ export const createResume = async (
       metadata: {
         title: title || file.name,
         fileName: file.name,
-        fileUrl,
+        fileUrl: '',
         storagePath,
         fileSize: file.size,
         fileType: file.type || 'application/pdf',
@@ -180,7 +199,11 @@ export const getResume = async (resumeId: string): Promise<Resume | null> => {
   }
 };
 
-export const deleteResume = async (userId: string, resumeId: string): Promise<void> => {
+export const deleteResume = async (
+  userId: string,
+  resumeId: string,
+  token?: string | null
+): Promise<void> => {
   try {
     const resumeRef = doc(db, 'resumes', resumeId);
     const resumeSnap = await getDoc(resumeRef);
@@ -193,13 +216,12 @@ export const deleteResume = async (userId: string, resumeId: string): Promise<vo
       throw new Error("Unauthorized to delete this resume.");
     }
 
-    // 1. Delete from Supabase Storage
-    const pathToDelete = resumeData.metadata?.storagePath || (resumeData as any).storagePath || `${userId}/${resumeId}.pdf`;
-    await deleteResumeFile(pathToDelete);
+    // 1. Delete from private Supabase Storage & Firestore via authenticated backend
+    await deleteResumeFile(resumeId, token);
 
     const batch = writeBatch(db);
     
-    // 2. Delete Firestore Document
+    // 2. Ensure Firestore Document is deleted (no-op if backend already deleted it)
     batch.delete(resumeRef);
     
     // 3. Decrease resumeCount
