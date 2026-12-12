@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useUser } from '@clerk/clerk-react';
+import { useUser, useAuth } from '@clerk/clerk-react';
 import { useInterview } from '../hooks/useInterview';
 import { useResume } from '../hooks/useResume';
+import { getSignedResumeUrl } from '../services/resumeService';
 import { InterviewStatusBadge } from '../components/interview/InterviewStatusBadge';
 import { CompanyLogo } from '../components/interview/CompanyLogo';
 import { Building, Clock, Target, Calendar, FileText, Activity, Layers, ArrowLeft, Play, CheckCircle2, Circle, Eye, FileBadge2 } from 'lucide-react';
@@ -15,6 +16,8 @@ const Interview: React.FC = () => {
   const { id: slug } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { user } = useUser();
+  const { getToken } = useAuth();
+  const [previewLoading, setPreviewLoading] = useState(false);
   const { interviews, loading, refreshInterviews, startInterview } = useInterview();
   const { resumes, loading: loadingResumes, refreshResumes } = useResume();
   
@@ -281,12 +284,24 @@ const Interview: React.FC = () => {
                   </div>
                 </div>
                 <Button 
-                  onClick={() => window.open(resume.metadata?.fileUrl || (resume as any).fileUrl, '_blank')}
+                  onClick={async () => {
+                    if (!resume || previewLoading) return;
+                    try {
+                      setPreviewLoading(true);
+                      const token = await getToken();
+                      const signedUrl = await getSignedResumeUrl(resume.id, token);
+                      window.open(signedUrl, '_blank', 'noopener,noreferrer');
+                    } catch (err) {
+                      console.error('Failed to open resume preview:', err);
+                    } finally {
+                      setPreviewLoading(false);
+                    }
+                  }}
                   className="w-full bg-white text-indigo-600 hover:bg-indigo-50 border border-indigo-200 shadow-2xs rounded-lg h-8 text-xs font-medium cursor-pointer"
                   variant="outline"
-                  disabled={!(resume.metadata?.fileUrl || (resume as any).fileUrl)}
+                  disabled={!resume || previewLoading}
                 >
-                  <Eye size={14} className="mr-1.5" /> Preview Resume
+                  <Eye size={14} className="mr-1.5" /> {previewLoading ? 'Opening...' : 'Preview Resume'}
                 </Button>
               </div>
             </motion.div>

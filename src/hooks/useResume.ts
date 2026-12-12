@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useUser } from '@clerk/clerk-react';
+import { useUser, useAuth } from '@clerk/clerk-react';
 import type { Resume } from '../types';
 import * as resumeService from '../services/resumeService';
 import { API_BASE_URL } from '../config/api';
@@ -14,6 +14,7 @@ export const sanitizeResumeError = (err: any, fallback: string): string => {
 
 export const useResume = () => {
   const { user } = useUser();
+  const { getToken } = useAuth();
   const [resumes, setResumes] = useState<Resume[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -49,19 +50,20 @@ export const useResume = () => {
     try {
       setLoading(true);
       setWarning(null);
-      const newResume = await resumeService.createResume(user.id, file, title);
+      const token = await getToken();
+      const newResume = await resumeService.createResume(user.id, file, title, token);
       
-      // 2. Ping backend for processing
+      // 2. Ping backend for processing (backend generates short-lived signed URL from storagePath)
       try {
-        const signedUrl = await resumeService.getSignedResumeUrl(newResume.metadata.storagePath!);
         const response = await fetch(`${API_BASE_URL}/api/resumes/process`, {
           method: 'POST',
           headers: {
-            'Content-Type': 'application/json'
+            'Content-Type': 'application/json',
+            ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
           },
           body: JSON.stringify({
             resumeId: newResume.id,
-            fileUrl: signedUrl
+            storagePath: newResume.metadata.storagePath,
           })
         });
         
@@ -100,7 +102,8 @@ export const useResume = () => {
     if (!user?.id) throw new Error("User not authenticated");
     try {
       setLoading(true);
-      await resumeService.deleteResume(user.id, resumeId);
+      const token = await getToken();
+      await resumeService.deleteResume(user.id, resumeId, token);
       // Re-fetch to ensure default resume state is properly synced if it changed
       await fetchResumes(); 
     } catch (err: any) {
@@ -130,6 +133,40 @@ export const useResume = () => {
     }
   };
 
+  const retryAnalysis = async (resumeId: string) => {
+    if (!user?.id) throw new Error("User not authenticated");
+    try {
+      setLoading(true);
+      setWarning(null);
+      setError(null);
+      const token = await getToken();
+
+      const response = await fetch(`${API_BASE_URL}/api/resumes/${encodeURIComponent(resumeId)}/reanalyze`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({}),
+      });
+
+      const responseData = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(responseData.message || 'Failed to retry resume analysis');
+      }
+      if (responseData.aiSuccess === false) {
+        setWarning(`Resume parsed, but AI analysis failed: ${responseData.aiError?.message || 'Please try again later.'}`);
+      }
+      await fetchResumes();
+    } catch (err: any) {
+      console.error('[useResume] Failed to retry resume analysis:', err);
+      setWarning(sanitizeResumeError(err, 'Failed to retry resume analysis'));
+      await fetchResumes();
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return {
     resumes,
     loading,
@@ -138,6 +175,7 @@ export const useResume = () => {
     uploadResume,
     deleteResume,
     setDefaultResume,
+    retryAnalysis,
     refreshResumes: fetchResumes
   };
 };

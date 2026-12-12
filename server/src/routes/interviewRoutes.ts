@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { requireAuth } from '@clerk/express';
 import { 
   generateNewInterview, 
@@ -9,7 +9,9 @@ import {
   getSuggestedInterviewController,
   getMcqInterview,
   submitMcqInterview,
-  analyzeSmartSetupController
+  analyzeSmartSetupController,
+  uploadRecordingHandler,
+  getRecordingPlaybackUrlHandler
 } from '../controllers/interviewController';
 import { callGroq } from '../services/groqService';
 import { asyncHandler } from '../utils/asyncHandler';
@@ -30,6 +32,13 @@ router.post('/:id/mcq/submit', requireAuth(), submitMcqInterview);
 router.get('/:id', requireAuth(), getInterview);
 router.post('/:id/regenerate', requireAuth(), regenerateInterview);
 router.delete('/:id', requireAuth(), deleteInterviewEndpoint);
+router.post(
+  '/:id/recording-upload',
+  requireAuth(),
+  express.raw({ type: ['video/webm', 'video/mp4', 'application/octet-stream'], limit: '30mb' }),
+  uploadRecordingHandler
+);
+router.get('/:id/recording-url', requireAuth(), getRecordingPlaybackUrlHandler);
 
 export default router;
 

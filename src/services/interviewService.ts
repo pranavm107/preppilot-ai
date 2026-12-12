@@ -14,7 +14,7 @@ import {
   Timestamp
 } from 'firebase/firestore';
 import { db } from '../config/firebase.config';
-import { supabase } from '../config/supabase';
+import { API_BASE_URL } from '../config/api';
 import type { Interview, InterviewQuestion } from '../types';
 
 export const createInterview = async (
@@ -377,34 +377,71 @@ export const finishInterview = async (interviewId: string, duration: number, fin
   }
 };
 
-export const uploadInterviewVideo = async (blob: Blob, interviewId: string): Promise<string> => {
+export const uploadInterviewVideo = async (
+  blob: Blob,
+  interviewId: string,
+  token?: string | null
+): Promise<{ storagePath: string; signedUrl: string }> => {
   try {
-    const fileName = `${interviewId}-${Date.now()}.webm`;
-    
-    const { error } = await supabase.storage
-      .from('interview-recordings')
-      .upload(fileName, blob, {
-        contentType: 'video/webm',
-        cacheControl: '3600',
-        upsert: true
-      });
+    if (!token) {
+      throw new Error('Authentication token is required to upload interview recording.');
+    }
 
-    if (error) throw error;
+    const response = await fetch(
+      `${API_BASE_URL}/api/interviews/${encodeURIComponent(interviewId)}/recording-upload`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': blob.type || 'video/webm',
+          Authorization: `Bearer ${token}`,
+        },
+        body: blob,
+      }
+    );
 
-    const { data: publicUrlData } = supabase.storage
-      .from('interview-recordings')
-      .getPublicUrl(fileName);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.storagePath) {
+      throw new Error(data?.message || 'Failed to upload interview recording.');
+    }
 
-    return publicUrlData.publicUrl;
+    return {
+      storagePath: data.storagePath,
+      signedUrl: data.signedUrl,
+    };
   } catch (error) {
-    console.error('Error uploading video to Supabase:', error);
+    console.error('Error uploading video via backend:', error);
     throw error;
   }
 };
 
+export const getRecordingPlaybackUrl = async (
+  interviewId: string,
+  token?: string | null
+): Promise<string> => {
+  if (!token) {
+    throw new Error('Authentication token is required to load recording playback.');
+  }
+
+  const response = await fetch(
+    `${API_BASE_URL}/api/interviews/${encodeURIComponent(interviewId)}/recording-url`,
+    {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    }
+  );
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data?.signedUrl) {
+    throw new Error(data?.message || 'Failed to load recording playback URL.');
+  }
+  return data.signedUrl;
+};
+
 export const saveVideoMetadata = async (
   interviewId: string, 
-  metadata: { videoUrl: string, videoSize: number, videoDuration: number }
+  metadata: { storagePath?: string; videoUrl?: string; videoSize: number; videoDuration: number }
 ): Promise<void> => {
   try {
     const interviewRef = doc(db, 'interviews', interviewId);

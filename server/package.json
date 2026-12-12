@@ -13,6 +13,7 @@
     "@deepgram/sdk": "^3.9.0",
     "@google/genai": "^2.11.0",
     "@google/generative-ai": "^0.24.1",
+    "@supabase/supabase-js": "^2.110.2",
     "cors": "^2.8.5",
     "dockerode": "^5.0.1",
     "dotenv": "^16.4.7",
