@@ -53,6 +53,7 @@ export interface WsTicketStore {
     ticketHash: string,
     validate: (record: WsTicketRecord | null, nowMs: number) => WsTicketValidationResult
   ): Promise<WsTicketValidationResult>;
+  cleanupExpired?(nowMs: number, limit?: number): Promise<number>;
 }
 
 const DEFAULT_TICKET_TTL_MS = 45_000; // 45 seconds (within 30-60s window)
@@ -83,6 +84,19 @@ export const firestoreWsTicketStore: WsTicketStore = {
       return result;
     });
   },
+
+  async cleanupExpired(nowMs: number, limit = 10): Promise<number> {
+    const snap = await db
+      .collection(COLLECTION_NAME)
+      .where('expiresAtMs', '<', nowMs)
+      .limit(limit)
+      .get();
+    if (snap.empty) return 0;
+    const batch = db.batch();
+    snap.docs.forEach((doc) => batch.delete(doc.ref));
+    await batch.commit();
+    return snap.size;
+  },
 };
 
 export async function issueWsTicket(
@@ -107,6 +121,11 @@ export async function issueWsTicket(
   };
 
   await store.create(record);
+
+  if (store.cleanupExpired) {
+    // 5s grace window after expiry so recently expired tickets still report ticket_expired
+    void store.cleanupExpired(nowMs - 5000, 10).catch(() => {});
+  }
 
   return {
     ticket,

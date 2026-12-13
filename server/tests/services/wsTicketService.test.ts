@@ -23,6 +23,17 @@ function createAtomicMemoryStore(): { store: WsTicketStore; records: Map<string,
       }
       return result;
     },
+    async cleanupExpired(nowMs: number, limit = 10) {
+      let deleted = 0;
+      for (const [key, rec] of records.entries()) {
+        if (rec.expiresAtMs < nowMs) {
+          records.delete(key);
+          deleted += 1;
+          if (deleted >= limit) break;
+        }
+      }
+      return deleted;
+    },
   };
   return { store, records };
 }
@@ -132,6 +143,30 @@ describe('WsTicketService - Short-Lived Single-Use WebSocket Tickets', () => {
     expect(
       await consumeWsTicket(voiceTicket.ticket, { expectedEndpoint: 'voice', expectedSessionId: 'sess_other' }, store)
     ).toEqual({ ok: false, reason: 'session_mismatch' });
+  });
+
+  it('opportunistically cleans up expired tickets on new ticket issuance without blocking', async () => {
+    const { store, records } = createAtomicMemoryStore();
+    const expiredHash = hashWsTicket('old-expired-ticket');
+    await store.create({
+      ticketHash: expiredHash,
+      userId: 'user_1',
+      sessionId: 'sess_exp',
+      endpoint: 'voice',
+      createdAtMs: Date.now() - 60_000,
+      expiresAtMs: Date.now() - 10_000,
+      expiresAt: { toMillis: () => Date.now() - 10_000 } as any,
+      usedAtMs: null,
+    });
+    expect(records.has(expiredHash)).toBe(true);
+
+    const fresh = await issueWsTicket(
+      { userId: 'user_1', sessionId: 'sess_fresh', endpoint: 'voice' },
+      store
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    expect(records.has(expiredHash)).toBe(false);
+    expect(records.has(hashWsTicket(fresh.ticket))).toBe(true);
   });
 });
 

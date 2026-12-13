@@ -7,7 +7,7 @@ export const DEFAULT_TASK_CONFIGS: Record<string, TaskConfig> = {
     fallbackModels: ['qwen/qwen3.8-27b', 'openai/gpt-oss-20b'],
     fallbackProvider: 'openai',
     fallbackProviderModel: process.env.OPENAI_MODEL || 'gpt-4o-mini',
-    maxTokens: 1200,
+    maxTokens: 3500,
     timeoutMs: 30000,
     maxRetries: 1, // Single retry owner in gateway; max 2 total attempts on primary
     outputMode: 'json',
@@ -18,7 +18,7 @@ export const DEFAULT_TASK_CONFIGS: Record<string, TaskConfig> = {
     promptVersion: 'v1.0',
     maxConcurrency: 5,
     rateLimitRpm: 60,
-    tokenBudgetPerCall: 2000,
+    tokenBudgetPerCall: 6000,
   },
   SMART_SETUP: {
     defaultProvider: 'groq',
