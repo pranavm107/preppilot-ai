@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { requireAuth } from '@clerk/express';
 import {
   getDashboard,
   getMetrics,
@@ -7,13 +8,17 @@ import {
   getMonthly,
   getRoadmap,
   getDailyGoals,
-  generateCoaching
+  generateCoaching,
+  getCareerProfilePreferences,
+  updateCareerProfilePreferences,
 } from '../controllers/careerController';
 
 const router = Router();
 
 // All routes rely on req.auth?.userId checked in controllers
 
+router.get('/profile', requireAuth(), getCareerProfilePreferences);
+router.put('/profile', requireAuth(), updateCareerProfilePreferences);
 router.get('/dashboard', getDashboard);
 router.get('/metrics', getMetrics);
 router.get('/score', getScore);

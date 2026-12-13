@@ -226,4 +226,219 @@ describe('interviewRecommendationService', () => {
       })
     );
   });
+
+  it('uses existing resume recommendedRoles and skills when career profile targetRole is missing', async () => {
+    vi.mocked(dashboardService.getDashboardMetadata).mockResolvedValue({
+      rawProfile: null,
+      rawResumes: [
+        {
+          id: 'resume-abc',
+          skills: ['React', 'TypeScript', 'Node.js'],
+          analysis: {
+            parsedText: 'Frontend Engineer with React, TypeScript, and Node.js experience.',
+            structuredResume: {
+              recommendedRoles: ['Frontend Engineer'],
+            },
+          },
+        },
+      ],
+      activeResume: { id: 'resume-abc', hasAnalysis: true },
+      recentInterviews: [],
+      rawReports: [],
+      stats: { completedInterviews: 0, averageScore: 0, scoreTrend: 'flat', currentStreak: 0 },
+    } as any);
+
+    const result = await getSuggestedInterview('user-123');
+
+    expect(result).toHaveProperty('targetRole', 'Frontend Engineer');
+    expect(result).toHaveProperty('resumeId', 'resume-abc');
+    expect(result).toHaveProperty('personalizationLevel', 'Medium');
+  });
+
+  it('supports first-time user with no interview history and no resume using career goals and skills', async () => {
+    vi.mocked(dashboardService.getDashboardMetadata).mockResolvedValue({
+      rawProfile: {
+        profile: {
+          targetRole: 'Backend Engineer',
+          experienceLevel: 'Junior',
+          technicalSkills: ['Go', 'PostgreSQL'],
+          careerGoals: 'Prepare for distributed systems interviews',
+          preferredInterviewType: 'Technical',
+        },
+      },
+      rawResumes: [],
+      activeResume: null,
+      recentInterviews: [],
+      rawReports: [],
+      stats: { completedInterviews: 0, averageScore: 0, scoreTrend: 'flat', currentStreak: 0 },
+    } as any);
+
+    const result = await getSuggestedInterview('user-123');
+
+    expect(result).toHaveProperty('targetRole', 'Backend Engineer');
+    expect(result).toHaveProperty('interviewType', 'Technical');
+    expect(result).toHaveProperty('resumeId', undefined);
+    expect(result).toHaveProperty('personalizationFactors', expect.arrayContaining(['Target role', 'Technical skills', 'Career goals']));
+    expect((result as any).personalizationFactors).not.toContain('Past interview performance');
+  });
+
+  it('uses selectedResumeId saved in career profile when no resumeId is explicitly passed', async () => {
+    vi.mocked(dashboardService.getDashboardMetadata).mockResolvedValue({
+      rawProfile: {
+        profile: {
+          targetRole: 'AI/ML Engineer',
+          selectedResumeId: 'resume-selected',
+        },
+      },
+      rawResumes: [
+        { id: 'resume-latest', status: { state: 'AI_COMPLETED' }, analysis: { parsedText: 'Java backend', structuredResume: { recommendedRoles: ['Java Dev'] } }, skills: ['Java'] },
+        { id: 'resume-selected', status: { state: 'AI_COMPLETED' }, analysis: { parsedText: 'Python PyTorch ML', structuredResume: { recommendedRoles: ['AI/ML Engineer'] } }, skills: ['Python', 'PyTorch'] },
+      ],
+      activeResume: { id: 'resume-latest', hasAnalysis: true },
+      recentInterviews: [],
+      rawReports: [],
+      stats: { completedInterviews: 0, averageScore: 0, scoreTrend: 'flat', currentStreak: 0 },
+    } as any);
+
+    const result = await getSuggestedInterview('user-123');
+
+    expect(result).toHaveProperty('resumeId', 'resume-selected');
+    expect((result as any).personalizationFactors).not.toContain('Past interview performance');
+  });
+
+  it('never substitutes default resume silently when selectedResumeId is missing and never claims Resume context without extracted text', async () => {
+    vi.mocked(dashboardService.getDashboardMetadata).mockResolvedValue({
+      rawProfile: {
+        profile: {
+          targetRole: 'AI/ML Engineer',
+          selectedResumeId: 'deleted-or-missing-resume',
+        },
+      },
+      rawResumes: [
+        {
+          id: 'default-resume',
+          status: { state: 'AI_COMPLETED' },
+          analysis: { parsedText: 'Some default text', structuredResume: { recommendedRoles: ['Backend'] } },
+          skills: ['Go'],
+        },
+      ],
+      activeResume: { id: 'default-resume', hasAnalysis: true },
+      recentInterviews: [],
+      rawReports: [],
+      stats: { completedInterviews: 0, averageScore: 0, scoreTrend: 'flat', currentStreak: 0 },
+    } as any);
+
+    const missingRes = await getSuggestedInterview('user-123') as any;
+    expect(missingRes.resumeId).toBeUndefined();
+    expect(missingRes.personalizationFactors).not.toContain('Resume context');
+    expect(missingRes.resumeAnalysisWarning).toContain('could not be found');
+
+    // Also verify missing extracted text never produces a Resume context claim even if skills array exists
+    vi.mocked(dashboardService.getDashboardMetadata).mockResolvedValue({
+      rawProfile: {
+        profile: {
+          targetRole: 'AI/ML Engineer',
+          selectedResumeId: 'no-text-resume',
+        },
+      },
+      rawResumes: [
+        {
+          id: 'no-text-resume',
+          status: { state: 'FAILED' },
+          skills: ['Python'],
+          analysis: { parsedText: '   ' },
+        },
+      ],
+      activeResume: null,
+      recentInterviews: [],
+      rawReports: [],
+      stats: { completedInterviews: 0, averageScore: 0, scoreTrend: 'flat', currentStreak: 0 },
+    } as any);
+
+    const noTextRes = await getSuggestedInterview('user-123') as any;
+    expect(noTextRes.personalizationFactors).not.toContain('Resume context');
+    expect(noTextRes.resumeAnalysisWarning).toContain('does not have completed extracted text');
+  });
+
+  it('falls back to deterministic baseline recommendation if AI enrichment fails', async () => {
+    vi.mocked(dashboardService.getDashboardMetadata).mockResolvedValue({
+      rawProfile: { profile: { targetRole: 'Full Stack Developer' } },
+      rawResumes: [],
+      activeResume: null,
+      recentInterviews: [],
+      rawReports: [],
+      stats: { completedInterviews: 0, averageScore: 0, scoreTrend: 'flat', currentStreak: 0 },
+    } as any);
+    vi.mocked(aiService.enrichRecommendation).mockRejectedValueOnce(new Error('AI_RECOMMENDATION_FAILED'));
+
+    const result = await getSuggestedInterview('user-123');
+
+    expect(result).toHaveProperty('targetRole', 'Full Stack Developer');
+    expect(result).toHaveProperty('recommendationReason');
+  });
+
+  it('does not claim Resume context or pass unanalyzed content when selected resume is not analyzed', async () => {
+    vi.mocked(dashboardService.getDashboardMetadata).mockResolvedValue({
+      rawProfile: {
+        profile: {
+          targetRole: 'AI/ML Engineer',
+          selectedResumeId: 'resume-unanalyzed',
+        },
+      },
+      rawResumes: [
+        { id: 'resume-unanalyzed', status: { state: 'FAILED' }, analysis: {} },
+      ],
+      activeResume: { id: 'resume-unanalyzed', hasAnalysis: false },
+      recentInterviews: [],
+      rawReports: [],
+      stats: { completedInterviews: 0, averageScore: 0, scoreTrend: 'flat', currentStreak: 0 },
+    } as any);
+
+    const result = await getSuggestedInterview('user-123') as any;
+
+    expect(result.personalizationFactors).not.toContain('Resume context');
+    expect(result.resumeAnalysisWarning).toContain('does not have completed extracted text');
+  });
+
+  it('passes extracted text snippet and recommended roles to AI enrichment when selected resume is analyzed', async () => {
+    vi.mocked(dashboardService.getDashboardMetadata).mockResolvedValue({
+      rawProfile: {
+        profile: {
+          targetRole: 'AI/ML Engineer',
+          selectedResumeId: 'resume-analyzed',
+        },
+      },
+      rawResumes: [
+        {
+          id: 'resume-analyzed',
+          status: { state: 'AI_COMPLETED' },
+          analysis: {
+            normalizedText: 'Built PyTorch transformers and distributed training pipelines.',
+            skills: ['Python', 'PyTorch'],
+            structuredResume: { recommendedRoles: ['ML Engineer'] },
+          },
+        },
+      ],
+      activeResume: null,
+      recentInterviews: [],
+      rawReports: [],
+      stats: { completedInterviews: 0, averageScore: 0, scoreTrend: 'flat', currentStreak: 0 },
+    } as any);
+
+    const result = await getSuggestedInterview('user-123') as any;
+
+    expect(result.personalizationFactors).toContain('Resume context');
+    expect(result.resumeAnalysisWarning).toBeUndefined();
+    expect(aiService.enrichRecommendation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resume: expect.objectContaining({
+          id: 'resume-analyzed',
+          hasAnalysis: true,
+          extractedTextSnippet: expect.stringContaining('PyTorch transformers'),
+          recommendedRoles: ['ML Engineer'],
+        }),
+      }),
+      expect.anything()
+    );
+  });
 });

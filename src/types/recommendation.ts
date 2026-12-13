@@ -26,6 +26,44 @@ export interface SuggestedInterview {
   coachingMessage?: string;
   preparationFocus?: string[];
   questionEmphasis?: string[];
+  personalizationLevel?: 'High' | 'Medium' | 'Basic';
+  personalizationFactors?: string[];
+  resumeAnalysisWarning?: string;
+}
+
+export interface CareerProfilePreferences {
+  targetRole: string;
+  targetCompany?: string;
+  experienceLevel: "Student" | "Junior" | "Mid" | "Senior" | "Lead";
+  technicalSkills: string[];
+  careerGoals?: string;
+  preferredInterviewType: "Technical" | "HR" | "Behavioral" | "Mixed" | "MCQ";
+  selectedResumeId?: string | null;
+  updatedAt?: string;
+}
+
+export type ResumeAnalysisStatus = 'ANALYZED' | 'PROCESSING' | 'FAILED' | 'NOT_ANALYZED';
+
+export interface CareerResumeSummary {
+  id: string;
+  fileName: string;
+  title?: string;
+  skills: string[];
+  recommendedRoles: string[];
+  hasAnalysis: boolean;
+  analysisStatus?: ResumeAnalysisStatus;
+  analysisError?: string;
+  latestAttemptFailed?: boolean;
+  latestAttemptError?: string;
+  isDefault: boolean;
+  uploadedAt?: string;
+}
+
+export interface ResolvedCareerProfileData {
+  profile: Partial<CareerProfilePreferences>;
+  resumes: CareerResumeSummary[];
+  missingFields: string[];
+  isComplete: boolean;
 }
 
 export const SuggestedInterviewRequestSchema = z.object({
@@ -56,7 +94,10 @@ export const SuggestedInterviewValidationSchema = z.object({
   generatedAt: z.string().datetime(),
   coachingMessage: z.string().optional(),
   preparationFocus: z.array(z.string()).max(5).optional(),
-  questionEmphasis: z.array(z.string()).max(5).optional()
+  questionEmphasis: z.array(z.string()).max(5).optional(),
+  personalizationLevel: z.enum(['High', 'Medium', 'Basic']).optional(),
+  personalizationFactors: z.array(z.string()).max(6).optional(),
+  resumeAnalysisWarning: z.string().optional()
 }).strict();
 
 export interface IncompleteProfileState {

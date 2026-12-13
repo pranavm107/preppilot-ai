@@ -22,8 +22,10 @@ const FOCUS_AREA_LIMIT = 3;
 
 export const recommendInterview = (context: RecommendationContext): RecommendationDecision => {
   // Normalize strings for weak areas and skills
-  const normalizedWeakAreas = context.performance.weakAreas.map(w => w.trim());
-  const normalizedSkills = context.resume.skills.map(s => s.trim());
+  const normalizedWeakAreas = context.performance.weakAreas.map(w => w.trim()).filter(Boolean);
+  const resumeSkills = context.resume.skills.map(s => s.trim()).filter(Boolean);
+  const profileSkills = (context.profile.technicalSkills || []).map(s => s.trim()).filter(Boolean);
+  const normalizedSkills = Array.from(new Set([...profileSkills, ...resumeSkills]));
 
   // Determine inactivity
   let daysSinceLastInterview = -1;
@@ -64,28 +66,39 @@ export const recommendInterview = (context: RecommendationContext): Recommendati
   } else if (!hasHistory && context.profile.targetRole) {
     priority = "MEDIUM";
     source = "career_goal";
-    reason = `This session is tailored to help you prepare for a ${context.profile.targetRole} role.`;
+    if (context.profile.careerGoals) {
+      reason = `Tailored for your ${context.profile.targetRole} target role and career goals (${context.profile.careerGoals.slice(0, 80)}).`;
+    } else if (normalizedSkills.length > 0) {
+      reason = `Tailored for your ${context.profile.targetRole} target role using your core skills (${normalizedSkills.slice(0, 3).join(", ")}).`;
+    } else {
+      reason = `This session is tailored to help you prepare for a ${context.profile.targetRole} role.`;
+    }
   } else if (!hasHistory && normalizedSkills.length > 0) {
     priority = "LOW";
     source = "resume";
-    reason = "Based on your resume, this interview will evaluate your core competencies.";
+    reason = "Based on your resume and skills, this interview will evaluate your core competencies.";
   }
 
   // Interview Type determination
-  let interviewType: "Technical" | "HR" | "Behavioral" | "Mixed" | "MCQ" = "Technical";
+  let interviewType: "Technical" | "HR" | "Behavioral" | "Mixed" | "MCQ" =
+    context.profile.preferredInterviewType || "Technical";
   let focusAreas: string[] = [];
 
   const behavioralKeywords = ["communication", "leadership", "conflict", "behavioral", "teamwork", "soft skills"];
   if (source === "weak_areas") {
     focusAreas = normalizedWeakAreas.slice(0, FOCUS_AREA_LIMIT);
     const isBehavioral = focusAreas.some(area => behavioralKeywords.some(kw => area.toLowerCase().includes(kw)));
-    interviewType = isBehavioral ? "Behavioral" : "Technical";
+    if (!context.profile.preferredInterviewType) {
+      interviewType = isBehavioral ? "Behavioral" : "Technical";
+    }
   } else if (source === "resume" || source === "career_goal") {
     focusAreas = normalizedSkills.slice(0, FOCUS_AREA_LIMIT);
-    interviewType = context.profile.targetRole && context.profile.targetRole.toLowerCase().includes("hr") ? "HR" : "Technical";
+    if (!context.profile.preferredInterviewType) {
+      interviewType = context.profile.targetRole && context.profile.targetRole.toLowerCase().includes("hr") ? "HR" : "Technical";
+    }
   }
 
-  if (focusAreas.length === 0 && context.profile.targetRole) {
+  if (focusAreas.length === 0 && context.profile.targetRole && !context.profile.preferredInterviewType) {
     interviewType = "Mixed";
   }
 

@@ -26,6 +26,9 @@ export interface SuggestedInterview {
   coachingMessage?: string;
   preparationFocus?: string[];
   questionEmphasis?: string[];
+  personalizationLevel?: 'High' | 'Medium' | 'Basic';
+  personalizationFactors?: string[];
+  resumeAnalysisWarning?: string;
 }
 
 export interface RecommendationContext {
@@ -34,11 +37,16 @@ export interface RecommendationContext {
     targetRole?: string;
     targetCompany?: string;
     experienceLevel?: string;
+    technicalSkills?: string[];
+    careerGoals?: string;
+    preferredInterviewType?: "Technical" | "HR" | "Behavioral" | "Mixed" | "MCQ";
   };
   resume: {
     id?: string;
     skills: string[];
     hasAnalysis: boolean;
+    extractedTextSnippet?: string;
+    recommendedRoles?: string[];
   };
   performance: {
     completedInterviews: number;
@@ -105,5 +113,8 @@ export const SuggestedInterviewValidationSchema = z.object({
   generatedAt: z.string().datetime(),
   coachingMessage: z.string().optional(),
   preparationFocus: z.array(z.string()).max(5).optional(),
-  questionEmphasis: z.array(z.string()).max(5).optional()
+  questionEmphasis: z.array(z.string()).max(5).optional(),
+  personalizationLevel: z.enum(['High', 'Medium', 'Basic']).optional(),
+  personalizationFactors: z.array(z.string()).max(6).optional(),
+  resumeAnalysisWarning: z.string().optional()
 }).strict();

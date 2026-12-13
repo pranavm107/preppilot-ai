@@ -91,4 +91,37 @@ describe('SuggestedInterviewCard', () => {
     expect(screen.getByText('React')).toBeInTheDocument();
     expect(screen.getByText('TypeScript')).toBeInTheDocument();
   });
+
+  it('does not claim past interview performance was used when personalizationFactors excludes it', () => {
+    const firstTimeRecommendation: SuggestedInterview = {
+      ...baseRecommendation,
+      personalizationLevel: 'Medium',
+      personalizationFactors: ['Target role', 'Resume context'],
+    };
+
+    render(
+      <MemoryRouter>
+        <SuggestedInterviewCard recommendation={firstTimeRecommendation} onStart={() => {}} />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText(/Tailored from your career profile and resume/i)).toBeInTheDocument();
+    expect(screen.queryByText(/recent performance/i)).not.toBeInTheDocument();
+  });
+
+  it('displays recent performance heading only when Past interview performance is in personalizationFactors', () => {
+    const experiencedRecommendation: SuggestedInterview = {
+      ...baseRecommendation,
+      personalizationLevel: 'High',
+      personalizationFactors: ['Target role', 'Resume context', 'Career goals', 'Past interview performance'],
+    };
+
+    render(
+      <MemoryRouter>
+        <SuggestedInterviewCard recommendation={experiencedRecommendation} onStart={() => {}} />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText(/Based on your profile and recent performance/i)).toBeInTheDocument();
+  });
 });
