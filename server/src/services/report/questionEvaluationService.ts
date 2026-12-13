@@ -1,4 +1,4 @@
-import { QuestionEvaluation } from "../../types/interviewReport";
+import { QuestionEvaluation, EvidenceStatus, EvidenceSummary } from "../../types/interviewReport";
 import { InterviewQuestion } from "../../types/interview";
 import { SessionAnswer } from "../../types/interviewSession";
 import { aiGateway } from "../ai/aiGateway";
@@ -119,50 +119,126 @@ const getFallbackEvaluation = (
   areasForImprovement: [],
 });
 
+function classifyAnswerEvidence(rawText: string): {
+  status: EvidenceStatus;
+  normalizedText: string;
+  isEvaluable: boolean;
+} {
+  const trimmed = (rawText || '').trim();
+  if (!trimmed || /^\[no answer provided\]$/i.test(trimmed)) {
+    return { status: 'UNANSWERED', normalizedText: '[No answer provided]', isEvaluable: false };
+  }
+  if (/^\[?skipped\]?$/i.test(trimmed)) {
+    return { status: 'SKIPPED', normalizedText: '[Question skipped]', isEvaluable: false };
+  }
+  if (/^\[(transcription failed|audio unavailable|no speech detected|stt failed)\]$/i.test(trimmed)) {
+    return { status: 'TRANSCRIPTION_FAILURE', normalizedText: trimmed, isEvaluable: false };
+  }
+  const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
+  if (wordCount < 8) {
+    return { status: 'PARTIAL_EVIDENCE', normalizedText: trimmed, isEvaluable: true };
+  }
+  return { status: 'SUFFICIENT_EVIDENCE', normalizedText: trimmed, isEvaluable: true };
+}
+
+export function summarizeInterviewEvidence(evaluations: QuestionEvaluation[]): EvidenceSummary {
+  const totalQuestions = evaluations.length;
+  let sufficientCount = 0;
+  let partialCount = 0;
+  let unansweredCount = 0;
+  let skippedCount = 0;
+  let transcriptionFailureCount = 0;
+
+  for (const ev of evaluations) {
+    const status = ev.evidenceStatus || classifyAnswerEvidence(ev.userAnswer).status;
+    if (status === 'SUFFICIENT_EVIDENCE') sufficientCount += 1;
+    else if (status === 'PARTIAL_EVIDENCE') partialCount += 1;
+    else if (status === 'SKIPPED') skippedCount += 1;
+    else if (status === 'TRANSCRIPTION_FAILURE') transcriptionFailureCount += 1;
+    else unansweredCount += 1;
+  }
+
+  const answeredCount = sufficientCount + partialCount;
+  const answerRatio = totalQuestions > 0 ? answeredCount / totalQuestions : 0;
+
+  let level: EvidenceSummary['level'] = 'SUFFICIENT_EVIDENCE';
+  if (
+    totalQuestions === 0 ||
+    answeredCount === 0 ||
+    (totalQuestions >= 2 && sufficientCount === 0 && partialCount < 2) ||
+    (answerRatio < 0.3 && sufficientCount < 2)
+  ) {
+    level = 'INSUFFICIENT_EVIDENCE';
+  } else if (answerRatio < 0.6 || (totalQuestions >= 2 && sufficientCount < Math.ceil(totalQuestions * 0.4))) {
+    level = 'PARTIAL_EVIDENCE';
+  }
+
+  return {
+    level,
+    totalQuestions,
+    answeredCount,
+    sufficientCount,
+    partialCount,
+    unansweredCount,
+    skippedCount,
+    transcriptionFailureCount,
+  };
+}
+
 export const evaluateQuestions = async (
   questions: InterviewQuestion[],
   answers: SessionAnswer[],
   userId?: string
 ): Promise<QuestionEvaluation[]> => {
-  // 1. Correlate questions with answers, identifying skipped vs answered questions
+  // 1. Correlate questions with answers, classifying evidence status
   interface PreparedItem {
     index: number;
     question: InterviewQuestion;
     stableId: string;
     answerText: string;
     durationMs: number;
-    isSkipped: boolean;
+    evidenceStatus: EvidenceStatus;
+    isEvaluable: boolean;
   }
 
   const preparedItems: PreparedItem[] = questions.map((question, i) => {
     const stableId = question.id || `q_${i}`;
-    // Prioritize exact question.id match; only fallback to q_${i} if not found
-    const answer =
-      (question.id ? answers.find(a => a.questionId === question.id) : undefined) ||
-      answers.find(a => a.questionId === `q_${i}`) ||
-      (answers[i] && !questions.some(q => q.id === answers[i].questionId) ? answers[i] : undefined);
+    const answer = question.id
+      ? answers.find(a => a.questionId === question.id)
+      : answers.find(a => a.questionId === `q_${i}`) || answers[i];
 
-    const answerText = answer?.answerText?.trim() || '';
+    const rawAnswerText = answer?.answerText?.trim() || '';
     const durationMs = answer?.durationMs || 0;
-    const isSkipped = answerText.length === 0;
+    const classified = classifyAnswerEvidence(rawAnswerText);
 
     return {
       index: i,
       question,
       stableId,
-      answerText: answerText || "[No answer provided]",
+      answerText: classified.normalizedText,
       durationMs,
-      isSkipped,
+      evidenceStatus: classified.status,
+      isEvaluable: classified.isEvaluable,
     };
   });
 
   // Map to hold evaluations keyed by question stableId
   const evaluationMap = new Map<string, QuestionEvaluation>();
 
-  // 2. Deterministically evaluate skipped questions (0 score, no AI call needed)
+  // 2. Deterministically evaluate non-evaluable questions (0 score, no AI call needed)
   const eligibleAnsweredItems: PreparedItem[] = [];
   for (const item of preparedItems) {
-    if (item.isSkipped) {
+    if (!item.isEvaluable) {
+      const feedbackByStatus: Record<string, string> = {
+        SKIPPED: 'This question was skipped.',
+        TRANSCRIPTION_FAILURE: 'Speech transcription could not be captured for this response.',
+        UNANSWERED: 'No response was recorded (unanswered or skipped).',
+      };
+      const improvementByStatus: Record<string, string> = {
+        SKIPPED: 'Attempt a response instead of skipping to receive technical feedback.',
+        TRANSCRIPTION_FAILURE: 'Ensure microphone audio is clear or use text fallback if transcription fails.',
+        UNANSWERED: 'Provide a spoken or written response to evaluate this topic.',
+      };
       evaluationMap.set(item.stableId, {
         questionId: item.stableId,
         questionText: item.question.question,
@@ -173,9 +249,10 @@ export const evaluateQuestions = async (
         technicalDepth: 0,
         clarity: 0,
         confidence: 0,
-        feedback: "You skipped or did not provide an answer to this question.",
+        feedback: feedbackByStatus[item.evidenceStatus] || 'No response was recorded for this question.',
         goodPoints: [],
-        areasForImprovement: ["Provide a complete answer instead of skipping."],
+        areasForImprovement: [improvementByStatus[item.evidenceStatus] || 'Provide a response to evaluate this topic.'],
+        evidenceStatus: item.evidenceStatus,
       });
     } else {
       eligibleAnsweredItems.push(item);
@@ -232,6 +309,7 @@ export const evaluateQuestions = async (
               questionText: item.question.question,
               userAnswer: item.answerText,
               durationMs: item.durationMs,
+              evidenceStatus: item.evidenceStatus,
               ...sanitized,
             });
           } else {

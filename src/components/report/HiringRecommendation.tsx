@@ -9,13 +9,38 @@ interface Props {
 export const HiringRecommendation: React.FC<Props> = ({ recommendation }) => {
   const isRecommended = recommendation.verdict === 'Recommended';
   const isHold = recommendation.verdict === 'Hold';
-  
-  const Icon = isRecommended ? ShieldCheck : isHold ? Shield : ShieldAlert;
-  
-  const bgColor = isRecommended ? 'bg-emerald-50' : isHold ? 'bg-orange-50' : 'bg-rose-50';
-  const borderColor = isRecommended ? 'border-emerald-200' : isHold ? 'border-orange-200' : 'border-rose-200';
-  const iconColor = isRecommended ? 'text-emerald-600' : isHold ? 'text-orange-600' : 'text-rose-600';
-  const iconBg = isRecommended ? 'bg-emerald-100' : isHold ? 'bg-orange-100' : 'bg-rose-100';
+  const isNeedsMoreEvidence = recommendation.verdict === 'Needs More Evidence';
+
+  const Icon = isRecommended ? ShieldCheck : (isHold || isNeedsMoreEvidence) ? Shield : ShieldAlert;
+
+  const bgColor = isRecommended
+    ? 'bg-emerald-50'
+    : isHold
+    ? 'bg-orange-50'
+    : isNeedsMoreEvidence
+    ? 'bg-amber-50'
+    : 'bg-rose-50';
+  const borderColor = isRecommended
+    ? 'border-emerald-200'
+    : isHold
+    ? 'border-orange-200'
+    : isNeedsMoreEvidence
+    ? 'border-amber-200'
+    : 'border-rose-200';
+  const iconColor = isRecommended
+    ? 'text-emerald-600'
+    : isHold
+    ? 'text-orange-600'
+    : isNeedsMoreEvidence
+    ? 'text-amber-600'
+    : 'text-rose-600';
+  const iconBg = isRecommended
+    ? 'bg-emerald-100'
+    : isHold
+    ? 'bg-orange-100'
+    : isNeedsMoreEvidence
+    ? 'bg-amber-100'
+    : 'bg-rose-100';
 
   // Helper to render stars
   const renderStars = (rating: number) => {

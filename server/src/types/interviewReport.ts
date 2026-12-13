@@ -1,6 +1,14 @@
 import type { SessionEvent } from './interviewSession';
 import type { SpeechSummary } from './speech';
 
+export type EvidenceStatus =
+  | 'SUFFICIENT_EVIDENCE'
+  | 'PARTIAL_EVIDENCE'
+  | 'INSUFFICIENT_EVIDENCE'
+  | 'UNANSWERED'
+  | 'SKIPPED'
+  | 'TRANSCRIPTION_FAILURE';
+
 export interface QuestionEvaluation {
   questionId: string;
   questionText: string;
@@ -14,6 +22,7 @@ export interface QuestionEvaluation {
   feedback: string;
   goodPoints: string[];
   areasForImprovement: string[];
+  evidenceStatus?: EvidenceStatus;
 }
 
 export interface TechnicalEvaluation {
@@ -36,7 +45,7 @@ export interface BehaviorEvaluation {
 
 export interface SkillAnalysis {
   skillName: string;
-  proficiencyLevel: "Beginner" | "Intermediate" | "Advanced" | "Expert";
+  proficiencyLevel: "Beginner" | "Intermediate" | "Advanced" | "Expert" | "Insufficient Evidence";
   evidence: string;
 }
 
@@ -65,8 +74,8 @@ export interface OverallEvaluation {
 }
 
 export interface HiringRecommendation {
-  verdict: 'Recommended' | 'Hold' | 'Not Ready';
-  rating: number; // 1 to 5 stars
+  verdict: 'Recommended' | 'Hold' | 'Needs More Evidence' | 'Not Ready';
+  rating: number; // 0 (insufficient evidence) or 1 to 5 stars
   reasons: string[];
 }
 
@@ -76,12 +85,24 @@ export interface ATSReadiness {
   overallEmployability: number;
 }
 
+export interface EvidenceSummary {
+  level: 'SUFFICIENT_EVIDENCE' | 'PARTIAL_EVIDENCE' | 'INSUFFICIENT_EVIDENCE';
+  totalQuestions: number;
+  answeredCount: number;
+  sufficientCount: number;
+  partialCount: number;
+  unansweredCount: number;
+  skippedCount: number;
+  transcriptionFailureCount: number;
+}
+
 export interface InterviewReport {
   id: string; // Document ID (reportId)
   sessionId: string;
   interviewId: string;
   userId: string;
   generatedAt: string;
+  evidenceSummary?: EvidenceSummary;
   
   overallEvaluation: OverallEvaluation;
   technicalEvaluation: TechnicalEvaluation;

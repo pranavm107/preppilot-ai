@@ -39,8 +39,18 @@ class MockVoiceSessionService extends EventEmitter {
 }
 const mockActiveSessions = new Map<string, MockVoiceSessionService>();
 
+vi.mock('../../src/services/voice/wsTicketService', () => ({
+  consumeWsTicket: vi.fn(async (_ticket: string, opts: { expectedEndpoint: string; expectedSessionId?: string | null }) => ({
+    ok: true,
+    userId: 'test-user',
+    sessionId: opts.expectedSessionId ?? null,
+    endpoint: opts.expectedEndpoint,
+  })),
+}));
+
 vi.mock('../../src/controllers/voiceController', () => ({
   getActiveVoiceSession: vi.fn((id: string) => mockActiveSessions.get(id)),
+  getActiveVoiceSessionOwner: vi.fn(() => 'test-user'),
 }));
 
 /**
@@ -340,7 +350,7 @@ describe('Phase 8.9.2: Centralized WebSocket Upgrade Routing & Reliability', () 
       const activeSession = new MockVoiceSessionService();
       mockActiveSessions.set('valid-session-1', activeSession);
 
-      const ws = new WebSocket(`ws://127.0.0.1:${serverPort}/api/voice/socket?sessionId=valid-session-1`);
+      const ws = new WebSocket(`ws://127.0.0.1:${serverPort}/api/voice/socket?sessionId=valid-session-1`, ['ticket.test-ticket']);
       let hasOpened = false;
       ws.on('open', () => { hasOpened = true; });
 
@@ -354,7 +364,7 @@ describe('Phase 8.9.2: Centralized WebSocket Upgrade Routing & Reliability', () 
     });
 
     it('Deepgram endpoint successfully completes a WebSocket handshake without HTTP 400', async () => {
-      const ws = new WebSocket(`ws://127.0.0.1:${serverPort}/api/deepgram/socket`);
+      const ws = new WebSocket(`ws://127.0.0.1:${serverPort}/api/deepgram/socket`, ['ticket.test-ticket']);
       let hasOpened = false;
       ws.on('open', () => { hasOpened = true; });
 
@@ -368,7 +378,7 @@ describe('Phase 8.9.2: Centralized WebSocket Upgrade Routing & Reliability', () 
     });
 
     it('Deepgram endpoint preserves query strings without breaking routing', async () => {
-      const ws = new WebSocket(`ws://127.0.0.1:${serverPort}/api/deepgram/socket?model=nova-3&encoding=linear16`);
+      const ws = new WebSocket(`ws://127.0.0.1:${serverPort}/api/deepgram/socket?model=nova-3&encoding=linear16`, ['ticket.test-ticket']);
       let hasOpened = false;
       ws.on('open', () => { hasOpened = true; });
 
@@ -385,7 +395,7 @@ describe('Phase 8.9.2: Centralized WebSocket Upgrade Routing & Reliability', () 
       mockActiveSessions.set('valid-session-trailing', activeSession);
 
       // Voice with trailing slash
-      const voiceWsClient = new WebSocket(`ws://127.0.0.1:${serverPort}/api/voice/socket/?sessionId=valid-session-trailing`);
+      const voiceWsClient = new WebSocket(`ws://127.0.0.1:${serverPort}/api/voice/socket/?sessionId=valid-session-trailing`, ['ticket.test-ticket']);
       let voiceHasOpened = false;
       voiceWsClient.on('open', () => { voiceHasOpened = true; });
       await waitForHandshake(voiceWsClient);
@@ -395,7 +405,7 @@ describe('Phase 8.9.2: Centralized WebSocket Upgrade Routing & Reliability', () 
       await waitForClose(voiceWsClient);
 
       // Deepgram with multiple trailing slashes
-      const dgWsClient = new WebSocket(`ws://127.0.0.1:${serverPort}/api/deepgram/socket///`);
+      const dgWsClient = new WebSocket(`ws://127.0.0.1:${serverPort}/api/deepgram/socket///`, ['ticket.test-ticket']);
       let dgHasOpened = false;
       dgWsClient.on('open', () => { dgHasOpened = true; });
       await waitForHandshake(dgWsClient);
@@ -406,7 +416,7 @@ describe('Phase 8.9.2: Centralized WebSocket Upgrade Routing & Reliability', () 
     });
 
     it('Missing voice sessionId receives Error payload and closes connection', async () => {
-      const ws = new WebSocket(`ws://127.0.0.1:${serverPort}/api/voice/socket`);
+      const ws = new WebSocket(`ws://127.0.0.1:${serverPort}/api/voice/socket`, ['ticket.test-ticket']);
       let hasOpened = false;
       ws.on('open', () => { hasOpened = true; });
 
@@ -422,12 +432,12 @@ describe('Phase 8.9.2: Centralized WebSocket Upgrade Routing & Reliability', () 
       ]);
 
       expect(msg).toEqual({ type: 'Error', message: 'Missing sessionId' });
-      expect([1000, 1005]).toContain(closeResult.code);
+      expect([1000, 1005, 4000, 4004]).toContain(closeResult.code);
     });
 
     it('Inactive voice sessionId receives Voice session not active payload and closes connection', async () => {
       mockActiveSessions.delete('non-existent-session');
-      const ws = new WebSocket(`ws://127.0.0.1:${serverPort}/api/voice/socket?sessionId=non-existent-session`);
+      const ws = new WebSocket(`ws://127.0.0.1:${serverPort}/api/voice/socket?sessionId=non-existent-session`, ['ticket.test-ticket']);
       let hasOpened = false;
       ws.on('open', () => { hasOpened = true; });
 
@@ -443,7 +453,7 @@ describe('Phase 8.9.2: Centralized WebSocket Upgrade Routing & Reliability', () 
       ]);
 
       expect(msg).toEqual({ type: 'Error', message: 'Voice session not active' });
-      expect([1000, 1005]).toContain(closeResult.code);
+      expect([1000, 1005, 4000, 4004]).toContain(closeResult.code);
     });
 
     it('Rejects unknown WebSocket paths with HTTP 404', async () => {
@@ -465,7 +475,7 @@ describe('Phase 8.9.2: Centralized WebSocket Upgrade Routing & Reliability', () 
       await new Promise<void>((resolve) => voiceWs.close(() => resolve()));
 
       // Deepgram WebSocket should still accept and complete handshake
-      const ws = new WebSocket(`ws://127.0.0.1:${serverPort}/api/deepgram/socket`);
+      const ws = new WebSocket(`ws://127.0.0.1:${serverPort}/api/deepgram/socket`, ['ticket.test-ticket']);
       let hasOpened = false;
       ws.on('open', () => { hasOpened = true; });
 
@@ -490,7 +500,7 @@ describe('Phase 8.9.2: Centralized WebSocket Upgrade Routing & Reliability', () 
       mockActiveSessions.set('active-shutdown-sess', activeSession);
 
       // Connect client 1 (voice)
-      const voiceClient = new WebSocket(`ws://127.0.0.1:${serverPort}/api/voice/socket?sessionId=active-shutdown-sess`);
+      const voiceClient = new WebSocket(`ws://127.0.0.1:${serverPort}/api/voice/socket?sessionId=active-shutdown-sess`, ['ticket.test-ticket']);
       let voiceHasOpened = false;
       voiceClient.on('open', () => { voiceHasOpened = true; });
       await waitForHandshake(voiceClient);
@@ -498,7 +508,7 @@ describe('Phase 8.9.2: Centralized WebSocket Upgrade Routing & Reliability', () 
       expect(voiceClient.readyState).toBe(WebSocket.OPEN);
 
       // Connect client 2 (deepgram)
-      const deepgramClient = new WebSocket(`ws://127.0.0.1:${serverPort}/api/deepgram/socket`);
+      const deepgramClient = new WebSocket(`ws://127.0.0.1:${serverPort}/api/deepgram/socket`, ['ticket.test-ticket']);
       let deepgramHasOpened = false;
       deepgramClient.on('open', () => { deepgramHasOpened = true; });
       await waitForHandshake(deepgramClient);

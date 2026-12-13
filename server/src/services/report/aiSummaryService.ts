@@ -1,4 +1,4 @@
-import { HiringRecommendation } from "../../types/interviewReport";
+import { HiringRecommendation, EvidenceSummary } from "../../types/interviewReport";
 import { aiGateway } from "../ai/aiGateway";
 
 const SUMMARY_PROMPT = `You are a Senior Engineering Manager and expert Recruiter.
@@ -39,13 +39,26 @@ export interface ReportSummaryResult {
   hiringRecommendation: HiringRecommendation;
 }
 
-const getDeterministicVerdict = (overallScore: number): 'Recommended' | 'Hold' | 'Not Ready' => {
+const getDeterministicVerdict = (
+  overallScore: number,
+  evidenceSummary?: EvidenceSummary
+): HiringRecommendation['verdict'] => {
+  if (evidenceSummary?.level === 'INSUFFICIENT_EVIDENCE') {
+    return 'Needs More Evidence';
+  }
+  if (evidenceSummary?.level === 'PARTIAL_EVIDENCE' && overallScore < 60) {
+    return 'Needs More Evidence';
+  }
   if (overallScore >= 80) return 'Recommended';
   if (overallScore >= 60) return 'Hold';
   return 'Not Ready';
 };
 
-const getDeterministicRating = (overallScore: number): number => {
+const getDeterministicRating = (
+  overallScore: number,
+  evidenceSummary?: EvidenceSummary
+): number => {
+  if (evidenceSummary?.level === 'INSUFFICIENT_EVIDENCE') return 0;
   return Math.max(1, Math.min(5, Math.round(overallScore / 20)));
 };
 
@@ -59,8 +72,34 @@ export const generateReportSummaryAndVerdict = async (
   weaknesses: string[],
   role: string,
   experienceLevel: string,
-  userId?: string
+  userId?: string,
+  evidenceSummary?: EvidenceSummary
 ): Promise<ReportSummaryResult> => {
+  if (evidenceSummary?.level === 'INSUFFICIENT_EVIDENCE') {
+    const reasons: string[] = [
+      `${evidenceSummary.answeredCount} of ${evidenceSummary.totalQuestions} questions had meaningful responses.`,
+    ];
+    if (evidenceSummary.unansweredCount > 0) {
+      reasons.push(`${evidenceSummary.unansweredCount} question(s) were left unanswered.`);
+    }
+    if (evidenceSummary.skippedCount > 0) {
+      reasons.push(`${evidenceSummary.skippedCount} question(s) were skipped.`);
+    }
+    if (evidenceSummary.transcriptionFailureCount > 0) {
+      reasons.push(`${evidenceSummary.transcriptionFailureCount} response(s) had speech transcription failures.`);
+    }
+    reasons.push('Complete the interview with spoken or written answers to receive a reliable technical verdict.');
+
+    return {
+      summary:
+        'Insufficient candidate responses were available to evaluate technical knowledge, communication, and problem-solving abilities. Complete the interview with spoken answers to receive a meaningful assessment.',
+      hiringRecommendation: {
+        verdict: 'Needs More Evidence',
+        rating: 0,
+        reasons,
+      },
+    };
+  }
   const prompt = SUMMARY_PROMPT
     .replace('{role}', role || 'Software Engineer')
     .replace('{experience_level}', experienceLevel || 'Mid')
@@ -89,17 +128,21 @@ export const generateReportSummaryAndVerdict = async (
 
         // Deterministic verdict protection: do not let a missing or invalid AI verdict overwrite a valid verdict
         const rawVerdict = parsed.hiringRecommendation?.verdict;
-        const validVerdict: 'Recommended' | 'Hold' | 'Not Ready' = ['Recommended', 'Hold', 'Not Ready'].includes(
+        let validVerdict: HiringRecommendation['verdict'] = ['Recommended', 'Hold', 'Needs More Evidence', 'Not Ready'].includes(
           rawVerdict
         )
           ? rawVerdict
-          : getDeterministicVerdict(overallScore);
+          : getDeterministicVerdict(overallScore, evidenceSummary);
+
+        if (evidenceSummary?.level === 'PARTIAL_EVIDENCE' && overallScore < 60 && validVerdict === 'Not Ready') {
+          validVerdict = 'Needs More Evidence';
+        }
 
         const rawRating = parsed.hiringRecommendation?.rating;
         const validRating =
           typeof rawRating === 'number' && !isNaN(rawRating) && rawRating >= 1 && rawRating <= 5
             ? Math.round(rawRating)
-            : getDeterministicRating(overallScore);
+            : getDeterministicRating(overallScore, evidenceSummary);
 
         const validReasons: string[] = Array.isArray(parsed.hiringRecommendation?.reasons)
           ? parsed.hiringRecommendation.reasons.filter((r: any) => typeof r === 'string' && r.trim())
@@ -116,7 +159,15 @@ export const generateReportSummaryAndVerdict = async (
       },
     });
 
-    return response.data;
+    const result = response.data;
+    if (
+      evidenceSummary?.level === 'PARTIAL_EVIDENCE' &&
+      overallScore < 60 &&
+      result.hiringRecommendation.verdict === 'Not Ready'
+    ) {
+      result.hiringRecommendation.verdict = 'Needs More Evidence';
+    }
+    return result;
   } catch (error) {
     console.error(`Failed to generate summary and verdict:`, error);
     // Preserved deterministic fallback

@@ -1,13 +1,15 @@
 import React from 'react';
 import { Mic, MicOff, PhoneOff, Loader2, RotateCcw, Check, SkipForward } from 'lucide-react';
-import type { InterviewState } from '../../hooks/useVoiceInterview';
+import type { InterviewState, MicPermissionState } from '../../hooks/useVoiceInterview';
 
 interface VoiceControlsProps {
   isVoiceMode: boolean;
   isSpeaking: boolean;
   connectionStatus: 'disconnected' | 'connecting' | 'connected' | 'error';
+  permissionState?: MicPermissionState;
   interviewState: InterviewState;
   isMuted: boolean;
+  micPermissionDenied?: boolean;
   onStartVoice: () => void;
   onStopVoice: () => void;
   onStartAnswer: () => void;
@@ -16,6 +18,8 @@ interface VoiceControlsProps {
   onNextQuestion: () => void;
   onToggleMute: () => void;
   onReplayQuestion: () => void;
+  onInterruptAi?: () => void;
+  onRetryConnection?: () => void;
   isLastQuestion: boolean;
 }
 
@@ -23,8 +27,10 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
   isVoiceMode,
   isSpeaking,
   connectionStatus,
+  permissionState = 'IDLE',
   interviewState,
   isMuted,
+  micPermissionDenied = false,
   onStartVoice,
   onStopVoice,
   onStartAnswer,
@@ -33,41 +39,31 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
   onNextQuestion,
   onToggleMute,
   onReplayQuestion,
+  onInterruptAi,
+  onRetryConnection,
   isLastQuestion
 }) => {
+  const isRequesting = permissionState === 'REQUESTING_PERMISSION' || connectionStatus === 'connecting';
+
   if (!isVoiceMode) {
     return (
       <div className="flex justify-center mt-6">
         <button
           onClick={onStartVoice}
-          className="flex items-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-full font-medium hover:bg-blue-700 transition-colors shadow-lg"
+          disabled={isRequesting}
+          className="flex items-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-full font-medium hover:bg-blue-700 transition-colors shadow-lg disabled:opacity-60 disabled:cursor-not-allowed"
         >
-          <Mic size={20} />
-          Start Voice Mode
+          {isRequesting ? <Loader2 size={20} className="animate-spin" /> : <Mic size={20} />}
+          {isRequesting ? 'Requesting Microphone...' : 'Start Voice Mode'}
         </button>
       </div>
     );
   }
 
   return (
-    <div className="flex items-center justify-center gap-4 mt-6">
-      {/* Connection Status Indicator */}
-      <div className="absolute left-8 bottom-8 flex items-center gap-2 text-sm font-medium">
-        {connectionStatus === 'connected' && (
-          <><div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" /><span className="text-emerald-600">Voice Connected</span></>
-        )}
-        {connectionStatus === 'connecting' && (
-          <><Loader2 className="w-4 h-4 animate-spin text-blue-500" /><span className="text-blue-600">Connecting...</span></>
-        )}
-        {connectionStatus === 'error' && (
-          <><div className="w-2.5 h-2.5 rounded-full bg-rose-500" /><span className="text-rose-600">Connection Error</span></>
-        )}
-        {connectionStatus === 'disconnected' && (
-          <><div className="w-2.5 h-2.5 rounded-full bg-slate-400" /><span className="text-slate-600">Disconnected</span></>
-        )}
-      </div>
-
-      <div className="relative group">
+    <div className="flex flex-col items-center gap-3 mt-6">
+      <div className="flex items-center justify-center gap-4">
+        <div className="relative group">
         <button
           onClick={onReplayQuestion}
           disabled={connectionStatus !== 'connected' || isSpeaking}
@@ -86,6 +82,28 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
           Replay Question
         </div>
       </div>
+
+      {isSpeaking && onInterruptAi && (
+        <button
+          onClick={onInterruptAi}
+          className="flex items-center gap-2 px-5 py-2.5 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-full hover:bg-indigo-100 text-sm font-medium transition-colors"
+          aria-label="Interrupt AI"
+        >
+          <Mic size={16} />
+          Tap to Interrupt
+        </button>
+      )}
+
+      {connectionStatus === 'error' && onRetryConnection && (
+        <button
+          onClick={onRetryConnection}
+          className="flex items-center gap-2 px-5 py-2.5 bg-amber-50 text-amber-700 border border-amber-200 rounded-full hover:bg-amber-100 text-sm font-medium transition-colors"
+          aria-label="Retry Connection"
+        >
+          <RotateCcw size={16} />
+          Retry Connection
+        </button>
+      )}
 
       {(interviewState === 'LISTENING' || interviewState === 'PAUSED') && (
         <div className="relative group">
@@ -110,6 +128,28 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
         >
           <Mic size={24} />
           Start Answer
+        </button>
+      )}
+
+      {isSpeaking && onInterruptAi && (
+        <button
+          onClick={onInterruptAi}
+          className="flex items-center gap-2 px-5 py-2.5 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-full hover:bg-indigo-100 text-sm font-medium transition-colors"
+          aria-label="Interrupt AI"
+        >
+          <Mic size={16} />
+          Tap to Interrupt
+        </button>
+      )}
+
+      {connectionStatus === 'error' && onRetryConnection && (
+        <button
+          onClick={onRetryConnection}
+          className="flex items-center gap-2 px-5 py-2.5 bg-amber-50 text-amber-700 border border-amber-200 rounded-full hover:bg-amber-100 text-sm font-medium transition-colors"
+          aria-label="Retry Connection"
+        >
+          <RotateCcw size={16} />
+          Retry Connection
         </button>
       )}
 
@@ -171,6 +211,47 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
         <div className="absolute -top-10 left-1/2 transform -translate-x-1/2 bg-slate-800 text-white text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap pointer-events-none">
           Stop Voice Mode
         </div>
+      </div>
+      </div>
+
+      {/* Connection & Permission Status Indicator (non-overlapping inline row) */}
+      <div className="flex items-center justify-center gap-2 text-xs font-medium pt-1">
+        {connectionStatus === 'connected' && (
+          <><div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /><span className="text-emerald-600">Voice Connected</span></>
+        )}
+        {permissionState === 'REQUESTING_PERMISSION' && (
+          <><Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500" /><span className="text-blue-600">Requesting Microphone Permission...</span></>
+        )}
+        {permissionState !== 'REQUESTING_PERMISSION' && connectionStatus === 'connecting' && (
+          <><Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500" /><span className="text-blue-600">Connecting...</span></>
+        )}
+        {(permissionState === 'PERMISSION_DENIED' || permissionState === 'PERMISSION_BLOCKED' || micPermissionDenied) && (
+          <><div className="w-2 h-2 rounded-full bg-rose-500" /><span className="text-rose-600">Microphone Permission Denied</span></>
+        )}
+        {permissionState === 'MICROPHONE_NOT_FOUND' && (
+          <><div className="w-2 h-2 rounded-full bg-rose-500" /><span className="text-rose-600">No Microphone Found</span></>
+        )}
+        {permissionState === 'MICROPHONE_IN_USE' && (
+          <><div className="w-2 h-2 rounded-full bg-rose-500" /><span className="text-rose-600">Microphone In Use</span></>
+        )}
+        {permissionState === 'SECURE_CONTEXT_REQUIRED' && (
+          <><div className="w-2 h-2 rounded-full bg-rose-500" /><span className="text-rose-600">HTTPS Required</span></>
+        )}
+        {permissionState === 'AUDIO_INITIALIZATION_FAILED' && (
+          <><div className="w-2 h-2 rounded-full bg-rose-500" /><span className="text-rose-600">Audio Setup Failed</span></>
+        )}
+        {permissionState === 'MICROPHONE_UNAVAILABLE' && (
+          <><div className="w-2 h-2 rounded-full bg-rose-500" /><span className="text-rose-600">Microphone Unavailable</span></>
+        )}
+        {connectionStatus === 'error' && !micPermissionDenied && permissionState === 'CONNECTION_ERROR' && (
+          <><div className="w-2 h-2 rounded-full bg-rose-500" /><span className="text-rose-600">Connection Error</span></>
+        )}
+        {connectionStatus === 'disconnected' &&
+          permissionState !== 'REQUESTING_PERMISSION' &&
+          !micPermissionDenied &&
+          !['PERMISSION_DENIED', 'PERMISSION_BLOCKED', 'MICROPHONE_NOT_FOUND', 'MICROPHONE_IN_USE', 'SECURE_CONTEXT_REQUIRED', 'AUDIO_INITIALIZATION_FAILED', 'MICROPHONE_UNAVAILABLE', 'CONNECTION_ERROR'].includes(permissionState) && (
+          <><div className="w-2 h-2 rounded-full bg-slate-400" /><span className="text-slate-600">Disconnected</span></>
+        )}
       </div>
     </div>
   );

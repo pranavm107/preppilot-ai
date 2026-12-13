@@ -177,13 +177,16 @@ export const getReadinessProfile = async (userId: string): Promise<ReadinessProf
   // From Interviews (using structured skillsAnalysis)
   reports.forEach(r => {
     r.skillsAnalysis.forEach(s => {
+      if (s.proficiencyLevel === 'Insufficient Evidence') return;
       if (!topicMap.has(s.skillName)) {
         topicMap.set(s.skillName, { scores: [], interviews: 0, assessments: 0, questions: 0 });
       }
       const rec = topicMap.get(s.skillName)!;
       rec.interviews += 1;
-      const scoreMap = { "Beginner": 25, "Intermediate": 50, "Advanced": 75, "Expert": 95 };
-      rec.scores.push(scoreMap[s.proficiencyLevel] || 50);
+      const scoreMap: Record<string, number> = { "Beginner": 25, "Intermediate": 50, "Advanced": 75, "Expert": 95 };
+      if (scoreMap[s.proficiencyLevel] !== undefined) {
+        rec.scores.push(scoreMap[s.proficiencyLevel]);
+      }
     });
   });
 

@@ -1,7 +1,7 @@
-import { InterviewReport } from "../../types/interviewReport";
+import { InterviewReport, EvidenceSummary } from "../../types/interviewReport";
 import { Interview } from "../../types/interview";
 import { InterviewSession, SessionAnswer } from "../../types/interviewSession";
-import { evaluateQuestions } from "./questionEvaluationService";
+import { evaluateQuestions, summarizeInterviewEvidence } from "./questionEvaluationService";
 import { analyzeStrengths } from "./strengthAnalysisService";
 import { analyzeWeaknesses } from "./weaknessAnalysisService";
 import { generateRecommendations } from "./recommendationService";
@@ -11,16 +11,23 @@ import { generateReportSummaryAndVerdict } from "./aiSummaryService";
 import { getSessionTimeline } from "../runtime/eventLogger";
 import { SpeechSummary } from "../../types/speech";
 
+const inFlightReports = new Map<string, Promise<InterviewReport>>();
+
 export const generateInterviewReport = async (
   session: InterviewSession,
   interview: Interview
 ): Promise<InterviewReport> => {
-  
-  // 1. Check if report already exists
-  const existingReport = await getReportBySessionId(session.id);
-  if (existingReport) {
-    return existingReport;
+  const existingPromise = inFlightReports.get(session.id);
+  if (existingPromise) {
+    return existingPromise;
   }
+
+  const runPromise = (async () => {
+    // 1. Check if report already exists
+    const existingReport = await getReportBySessionId(session.id);
+    if (existingReport) {
+      return existingReport;
+    }
 
   // 2. Fetch answers (answers are embedded in session in this implementation or fetched from storage)
   const { getAnswersBySession } = await import('../runtime/answerStorageService');
@@ -31,8 +38,20 @@ export const generateInterviewReport = async (
     console.warn("Failed to get answers from getAnswersBySession");
   }
   
-  // 2.5 Reconstruct all questions (Base + Adaptive)
-  const allQuestions = [...interview.questions];
+  // 2.5 Reconstruct all questions (Self-Intro + Base + Adaptive)
+  const allQuestions = [...(interview.questions || [])];
+  if (answers.some((a) => a.questionId === 'q_self_intro') && !allQuestions.some((q) => q.id === 'q_self_intro')) {
+    allQuestions.unshift({
+      id: 'q_self_intro',
+      question: 'Could you introduce yourself and walk me through your background?',
+      expectedTopics: ['Background', 'Experience', 'Communication'],
+      skillsEvaluated: ['Communication'],
+      followUps: [],
+      difficulty: 'EASY',
+      type: 'BEHAVIORAL',
+      section: 'BEHAVIORAL',
+    });
+  }
   try {
     const { getAdaptiveState } = await import('../adaptive/adaptiveStorageService');
     const state = await getAdaptiveState(session.id);
@@ -58,21 +77,26 @@ export const generateInterviewReport = async (
 
   // 3. Evaluate Questions (Batched via Central AI Gateway)
   const questionEvaluations = await evaluateQuestions(allQuestions, answers, session.userId);
+  const evidenceSummary = summarizeInterviewEvidence(questionEvaluations);
   
   // 4. Calculate Scores
   const scores = calculateScores(questionEvaluations);
   
   // 5. Analyze Strengths and Weaknesses
-  const strengths = analyzeStrengths(questionEvaluations);
-  const weaknesses = analyzeWeaknesses(questionEvaluations);
+  const strengths = evidenceSummary.level === 'INSUFFICIENT_EVIDENCE' ? [] : analyzeStrengths(questionEvaluations);
+  const weaknesses = evidenceSummary.level === 'INSUFFICIENT_EVIDENCE' ? [] : analyzeWeaknesses(questionEvaluations);
   
+  const experienceLevel = interview.settings?.candidateExperienceLevel || 'Mid-Level';
+
   // 6. Generate Recommendations (via Central AI Gateway)
   const { skillsAnalysis, recommendations, improvementPlan } = await generateRecommendations(
     strengths, 
     weaknesses, 
     interview.role, 
-    interview.settings.candidateExperienceLevel,
-    session.userId
+    experienceLevel,
+    session.userId,
+    evidenceSummary,
+    scores.overallEvaluation.overallScore
   );
 
   // 7. Generate Summary and Hiring Verdict (via Central AI Gateway)
@@ -85,8 +109,9 @@ export const generateInterviewReport = async (
     strengths,
     weaknesses,
     interview.role,
-    interview.settings.candidateExperienceLevel,
-    session.userId
+    experienceLevel,
+    session.userId,
+    evidenceSummary
   );
   
   scores.overallEvaluation.summary = summary;
@@ -95,7 +120,7 @@ export const generateInterviewReport = async (
   const timeline = await getSessionTimeline(session.id);
   
   let atsReadiness;
-  if (interview.settings.atsScore !== undefined) {
+  if (interview.settings?.atsScore !== undefined) {
     const overallEmployability = Math.round((interview.settings.atsScore * 0.4) + (scores.overallEvaluation.overallScore * 0.6));
     atsReadiness = {
       resumeScore: interview.settings.atsScore,
@@ -125,39 +150,43 @@ export const generateInterviewReport = async (
   // 11. Assemble Report
   const reportId = `rep_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
   
-  const report: InterviewReport = {
-    id: reportId,
-    sessionId: session.id,
-    interviewId: interview.id!,
-    userId: session.userId,
-    generatedAt: new Date().toISOString(),
-    
-    overallEvaluation: scores.overallEvaluation,
-    technicalEvaluation: scores.technicalEvaluation,
-    communicationEvaluation: scores.communicationEvaluation,
-    behavioralEvaluation: scores.behavioralEvaluation,
-    
-    hiringRecommendation,
-    atsReadiness,
-    speechSummary,
-    timeline,
-    
-    strengths,
-    weaknesses,
-    skillsAnalysis,
-    recommendations,
-    improvementPlan,
-    
-    questionEvaluations,
-    version: "1.0"
-  };
+  const report: InterviewReport = validateAndNormalizeReportConsistency(
+    {
+      id: reportId,
+      sessionId: session.id,
+      interviewId: interview.id!,
+      userId: session.userId,
+      generatedAt: new Date().toISOString(),
+      evidenceSummary,
+
+      overallEvaluation: scores.overallEvaluation,
+      technicalEvaluation: scores.technicalEvaluation,
+      communicationEvaluation: scores.communicationEvaluation,
+      behavioralEvaluation: scores.behavioralEvaluation,
+
+      hiringRecommendation,
+      ...(atsReadiness ? { atsReadiness } : {}),
+      ...(speechSummary ? { speechSummary } : {}),
+      timeline,
+
+      strengths,
+      weaknesses,
+      skillsAnalysis,
+      recommendations,
+      improvementPlan,
+
+      questionEvaluations,
+      version: "1.0",
+    },
+    evidenceSummary
+  );
 
   // 12. Save Report
   await saveReport(report);
 
-  // 13. Standardize and Update Interview Session Data Model
+  // 13. Standardize and Update Interview Session Data Model (omit undefined values for Firestore)
   const updatedSessionData = {
-    duration: session.metrics.totalDurationMs,
+    duration: session.metrics?.totalDurationMs ?? 0,
     overallScore: scores.overallEvaluation.overallScore,
     technicalScore: scores.overallEvaluation.technicalScore,
     communicationScore: scores.overallEvaluation.communicationScore,
@@ -165,10 +194,10 @@ export const generateInterviewReport = async (
     confidenceScore: scores.overallEvaluation.confidenceScore,
     problemSolvingScore: scores.overallEvaluation.problemSolvingScore,
     timeManagementScore: scores.overallEvaluation.timeManagementScore,
-    questionsAnswered: session.metrics.questionsAnswered,
-    questionsSkipped: session.metrics.questionsSkipped,
-    totalQuestions: session.progress.totalQuestions,
-    difficulty: interview.difficulty,
+    questionsAnswered: session.metrics?.questionsAnswered ?? answers.length,
+    questionsSkipped: session.metrics?.questionsSkipped ?? 0,
+    totalQuestions: session.progress?.totalQuestions ?? allQuestions.length,
+    ...(interview.difficulty ? { difficulty: interview.difficulty } : {}),
     speechMetrics: {
       fillerWords: speechAnalytics?.averageFillers || 0,
       fillerRatio: 0,
@@ -204,4 +233,56 @@ export const generateInterviewReport = async (
   }
   
   return report;
+  })();
+
+  inFlightReports.set(session.id, runPromise);
+  try {
+    return await runPromise;
+  } finally {
+    inFlightReports.delete(session.id);
+  }
 };
+
+export function validateAndNormalizeReportConsistency(
+  report: InterviewReport,
+  evidenceSummary: EvidenceSummary
+): InterviewReport {
+  const overallScore = report.overallEvaluation.overallScore;
+
+  const normalizedSkills = (report.skillsAnalysis || []).map((skill) => {
+    if (evidenceSummary.level === 'INSUFFICIENT_EVIDENCE' || !skill.evidence?.trim()) {
+      return {
+        ...skill,
+        proficiencyLevel: 'Insufficient Evidence' as const,
+        evidence: skill.evidence?.trim() || 'No supporting answer evidence recorded.',
+      };
+    }
+    if (overallScore < 65 && (skill.proficiencyLevel === 'Advanced' || skill.proficiencyLevel === 'Expert')) {
+      return {
+        ...skill,
+        proficiencyLevel: (overallScore < 40 ? 'Beginner' : 'Intermediate') as 'Beginner' | 'Intermediate',
+      };
+    }
+    return skill;
+  });
+
+  let normalizedHiring = report.hiringRecommendation;
+  if (evidenceSummary.level === 'INSUFFICIENT_EVIDENCE') {
+    normalizedHiring = {
+      verdict: 'Needs More Evidence',
+      rating: 0,
+      reasons:
+        normalizedHiring?.reasons?.length
+          ? normalizedHiring.reasons
+          : [`${evidenceSummary.answeredCount} of ${evidenceSummary.totalQuestions} questions had meaningful responses.`],
+    };
+  }
+
+  return {
+    ...report,
+    evidenceSummary,
+    skillsAnalysis: normalizedSkills,
+    hiringRecommendation: normalizedHiring,
+    strengths: evidenceSummary.level === 'INSUFFICIENT_EVIDENCE' ? [] : report.strengths,
+  };
+}

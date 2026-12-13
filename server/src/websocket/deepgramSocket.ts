@@ -1,12 +1,20 @@
-import { Server as HttpServer } from 'http';
+import { Server as HttpServer, IncomingMessage } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { setupDeepgramService } from '../services/deepgramService';
 import { LiveTranscriptionEvents } from '@deepgram/sdk';
+import type { AuthenticatedIncomingMessage } from './wsAuth';
 
 export const setupDeepgramSocket = (_server?: HttpServer): WebSocketServer => {
   const wss = new WebSocketServer({ noServer: true });
 
-  wss.on('connection', (ws: WebSocket) => {
+  wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
+    const auth = (req as AuthenticatedIncomingMessage).wsAuth;
+    if (!auth || auth.endpoint !== 'deepgram') {
+      ws.send(JSON.stringify({ type: 'Error', message: 'Unauthorized' }));
+      ws.close(4001, 'Unauthorized');
+      return;
+    }
+
     console.log('Client connected to websocket');
     let deepgramLive: ReturnType<typeof setupDeepgramService> | null = null;
     let keepAliveInterval: ReturnType<typeof setInterval> | null = null;

@@ -13,6 +13,7 @@ export const SkillMatrix: React.FC<Props> = ({ skills }) => {
       case 'Advanced': return 4;
       case 'Intermediate': return 3;
       case 'Beginner': return 2;
+      case 'Insufficient Evidence': return 0;
       default: return 1;
     }
   };
@@ -50,7 +51,7 @@ export const SkillMatrix: React.FC<Props> = ({ skills }) => {
           <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
             {skills.length === 0 ? (
               <tr>
-                <td colSpan={3} className="py-5 text-center text-slate-500 italic">No specific technical skills were extracted during this session.</td>
+                <td colSpan={3} className="py-5 text-center text-slate-500 italic">Insufficient supporting answer evidence to rate individual technical skills.</td>
               </tr>
             ) : (
               skills.map((skill, index) => (

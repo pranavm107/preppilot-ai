@@ -2,6 +2,8 @@ import { Server as HttpServer, IncomingMessage } from 'http';
 import { Duplex } from 'stream';
 import { WebSocketServer } from 'ws';
 import { logger } from '../utils/logger';
+import { authenticateWsUpgrade, AuthenticatedIncomingMessage } from './wsAuth';
+import type { WsEndpoint } from '../services/voice/wsTicketService';
 
 export interface WebSocketUpgradeRoutes {
   voiceWs: WebSocketServer;
@@ -98,6 +100,54 @@ export function abortUpgrade(socket: Duplex, statusCode: number, statusText: str
  * Rejects all unknown paths with HTTP 404.
  * Rejects malformed or invalid upgrade requests safely without crashing.
  */
+async function authenticateAndUpgrade(
+  wss: WebSocketServer,
+  endpoint: WsEndpoint,
+  request: IncomingMessage,
+  socket: Duplex,
+  head: Buffer,
+  onSocketError: (err: Error) => void
+): Promise<void> {
+  try {
+    const authResult = await authenticateWsUpgrade(request, endpoint);
+    socket.removeListener('error', onSocketError);
+
+    if (socket.destroyed || !socket.writable) {
+      return;
+    }
+
+    if (!authResult.ok) {
+      const isForbidden =
+        authResult.reason === 'session_mismatch' ||
+        authResult.reason === 'endpoint_mismatch';
+      abortUpgrade(
+        socket,
+        isForbidden ? 403 : 401,
+        isForbidden ? 'Forbidden' : 'Unauthorized'
+      );
+      return;
+    }
+
+    (request as AuthenticatedIncomingMessage).wsAuth = {
+      userId: authResult.userId,
+      sessionId: authResult.sessionId,
+      endpoint: authResult.endpoint,
+    };
+
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      wss.emit('connection', ws, request);
+    });
+  } catch (err: unknown) {
+    socket.removeListener('error', onSocketError);
+    logger.error({
+      event: 'websocket.upgrade.auth_error',
+      endpoint,
+      error: err instanceof Error ? err.message : 'Unknown auth error',
+    });
+    abortUpgrade(socket, 500, 'Internal Server Error');
+  }
+}
+
 export function handleUpgradeRouting(
   routes: WebSocketUpgradeRoutes,
   request: IncomingMessage,
@@ -116,15 +166,9 @@ export function handleUpgradeRouting(
   const pathname = extractPathname(request.url);
 
   if (pathname === '/api/voice/socket') {
-    socket.removeListener('error', onSocketError);
-    routes.voiceWs.handleUpgrade(request, socket, head, (ws) => {
-      routes.voiceWs.emit('connection', ws, request);
-    });
+    void authenticateAndUpgrade(routes.voiceWs, 'voice', request, socket, head, onSocketError);
   } else if (pathname === '/api/deepgram/socket') {
-    socket.removeListener('error', onSocketError);
-    routes.deepgramWs.handleUpgrade(request, socket, head, (ws) => {
-      routes.deepgramWs.emit('connection', ws, request);
-    });
+    void authenticateAndUpgrade(routes.deepgramWs, 'deepgram', request, socket, head, onSocketError);
   } else if (!pathname) {
     socket.removeListener('error', onSocketError);
     abortUpgrade(socket, 400, 'Bad Request');

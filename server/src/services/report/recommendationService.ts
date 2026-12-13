@@ -1,4 +1,4 @@
-import { Recommendation, ImprovementPlan, SkillAnalysis } from "../../types/interviewReport";
+import { Recommendation, ImprovementPlan, SkillAnalysis, EvidenceSummary } from "../../types/interviewReport";
 import { aiGateway } from "../ai/aiGateway";
 
 const RECOMMENDATION_PROMPT = `You are an expert career coach and technical interviewer.
@@ -55,8 +55,30 @@ export const generateRecommendations = async (
   weaknesses: string[],
   role: string,
   experienceLevel: string,
-  userId?: string
+  userId?: string,
+  evidenceSummary?: EvidenceSummary,
+  overallScore?: number
 ): Promise<RecommendationsResult> => {
+  if (evidenceSummary?.level === 'INSUFFICIENT_EVIDENCE') {
+    return {
+      skillsAnalysis: [],
+      recommendations: [
+        {
+          category: 'General',
+          priority: 'High',
+          suggestion:
+            'Complete the interview by providing full spoken or written answers to each question so your technical and communication skills can be evaluated accurately.',
+          resourceLinks: [],
+        },
+      ],
+      improvementPlan: {
+        shortTerm: ['Re-attempt the mock interview and answer each question with concrete examples.'],
+        longTerm: ['Practice structuring spoken responses using clear technical explanations and outcomes.'],
+        recommendedPracticeTopics: [role || 'Core Role Fundamentals'],
+      },
+    };
+  }
+
   if (weaknesses.length === 0 && strengths.length === 0) {
     return {
       skillsAnalysis: [],
@@ -82,13 +104,31 @@ export const generateRecommendations = async (
         }
 
         const skillsAnalysis: SkillAnalysis[] = Array.isArray(parsed.skillsAnalysis)
-          ? parsed.skillsAnalysis.map((s: any) => ({
-              skillName: typeof s.skillName === 'string' ? s.skillName : 'Technical Skill',
-              proficiencyLevel: ['Beginner', 'Intermediate', 'Advanced', 'Expert'].includes(s.proficiencyLevel)
+          ? parsed.skillsAnalysis.map((s: any) => {
+              const rawProficiency = ['Beginner', 'Intermediate', 'Advanced', 'Expert', 'Insufficient Evidence'].includes(
+                s.proficiencyLevel
+              )
                 ? s.proficiencyLevel
-                : 'Intermediate',
-              evidence: typeof s.evidence === 'string' ? s.evidence : '',
-            }))
+                : 'Intermediate';
+              const evidenceText = typeof s.evidence === 'string' ? s.evidence.trim() : '';
+
+              let proficiencyLevel: SkillAnalysis['proficiencyLevel'] = rawProficiency;
+              if (!evidenceText) {
+                proficiencyLevel = 'Insufficient Evidence';
+              } else if (
+                typeof overallScore === 'number' &&
+                overallScore < 65 &&
+                (proficiencyLevel === 'Advanced' || proficiencyLevel === 'Expert')
+              ) {
+                proficiencyLevel = overallScore < 40 ? 'Beginner' : 'Intermediate';
+              }
+
+              return {
+                skillName: typeof s.skillName === 'string' ? s.skillName : 'Technical Skill',
+                proficiencyLevel,
+                evidence: evidenceText || 'Insufficient supporting answer evidence.',
+              };
+            })
           : [];
 
         const recommendations: Recommendation[] = Array.isArray(parsed.recommendations)

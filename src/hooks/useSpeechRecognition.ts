@@ -1,9 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { useAuth } from '@clerk/clerk-react';
 import { API_BASE_URL } from '../config/api';
 
 export type SpeechState = 'idle' | 'connecting' | 'listening' | 'processing' | 'paused' | 'error';
 
 export const useSpeechRecognition = (onTranscript: (text: string, isFinal: boolean) => void, sharedStream: MediaStream | null) => {
+  const { getToken } = useAuth();
   const [speechState, setSpeechState] = useState<SpeechState>('idle');
   const [error, setError] = useState<string | null>(null);
   
@@ -18,13 +20,27 @@ export const useSpeechRecognition = (onTranscript: (text: string, isFinal: boole
     onTranscriptRef.current = onTranscript;
   }, [onTranscript]);
 
-  const connectWebSocket = useCallback(() => {
+  const connectWebSocket = useCallback(async () => {
     if (wsRef.current?.readyState === WebSocket.OPEN) return;
-    
+
     setSpeechState('connecting');
-    const wsProtocol = API_BASE_URL.startsWith('https') ? 'wss:' : 'ws:';
-    const wsHost = API_BASE_URL.replace(/^https?:\/\//, '');
-    const ws = new WebSocket(`${wsProtocol}//${wsHost}/api/deepgram/socket`);
+    try {
+      const token = await getToken();
+      const ticketResp = await fetch(`${API_BASE_URL}/api/voice/ws-ticket`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!ticketResp.ok) {
+        throw new Error('Failed to authorize speech connection');
+      }
+      const ticketData = (await ticketResp.json()) as { ticket?: string };
+      if (!ticketData?.ticket) {
+        throw new Error('Speech WebSocket ticket missing');
+      }
+
+      const wsProtocol = API_BASE_URL.startsWith('https') ? 'wss:' : 'ws:';
+      const wsHost = API_BASE_URL.replace(/^https?:\/\//, '');
+      const ws = new WebSocket(`${wsProtocol}//${wsHost}/api/deepgram/socket`, [`ticket.${ticketData.ticket}`]);
 
     ws.onopen = () => {
       reconnectAttemptsRef.current = 0;
@@ -76,7 +92,11 @@ export const useSpeechRecognition = (onTranscript: (text: string, isFinal: boole
     };
 
     wsRef.current = ws;
-  }, [onTranscript]);
+    } catch {
+      setError('Failed to authorize speech connection');
+      setSpeechState('error');
+    }
+  }, [onTranscript, getToken]);
 
   const disconnectWebSocket = useCallback(() => {
     if (wsRef.current) {
