@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { Timestamp } from 'firebase-admin/firestore';
 import { db } from '../../config/firebaseAdmin';
 
 export type WsEndpoint = 'voice' | 'deepgram';
@@ -10,6 +11,7 @@ export interface WsTicketRecord {
   endpoint: WsEndpoint;
   createdAtMs: number;
   expiresAtMs: number;
+  expiresAt: Timestamp;
   usedAtMs: number | null;
 }
 
@@ -100,6 +102,7 @@ export async function issueWsTicket(
     endpoint: input.endpoint,
     createdAtMs: nowMs,
     expiresAtMs,
+    expiresAt: Timestamp.fromMillis(expiresAtMs),
     usedAtMs: null,
   };
 

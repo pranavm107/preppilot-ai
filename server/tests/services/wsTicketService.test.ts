@@ -46,6 +46,8 @@ describe('WsTicketService - Short-Lived Single-Use WebSocket Tickets', () => {
     expect(stored?.sessionId).toBe('sess_1');
     expect(stored?.endpoint).toBe('voice');
     expect(stored?.usedAtMs).toBeNull();
+    expect(stored?.expiresAt).toBeDefined();
+    expect(stored?.expiresAt.toMillis()).toBe(stored?.expiresAtMs);
     expect(JSON.stringify(stored)).not.toContain(issued.ticket);
   });
 
