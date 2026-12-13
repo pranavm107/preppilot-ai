@@ -158,11 +158,19 @@ export const getResumeSignedUrlHandler = async (req: Request, res: Response) => 
     });
   } catch (error: any) {
     console.error('Error in getResumeSignedUrlHandler:', error?.message || error);
-    const statusCode = error?.code === 'FORBIDDEN' ? 403 : 500;
+    const statusCode =
+      error?.code === 'FORBIDDEN' ? 403 :
+      error?.code === 'RESUME_FILE_NOT_FOUND' ? 404 : 500;
+    const safeMessage =
+      error?.code === 'RESUME_FILE_NOT_FOUND'
+        ? 'Resume PDF file is missing from storage. Please re-upload your resume.'
+        : error?.code === 'FORBIDDEN'
+          ? 'Unauthorized resume storage path.'
+          : 'Failed to generate signed resume URL.';
     return res.status(statusCode).json({
       success: false,
       code: error?.code || 'SIGNED_URL_FAILED',
-      message: error?.message || 'Failed to generate signed resume URL.',
+      message: safeMessage,
     });
   }
 };
@@ -308,7 +316,7 @@ export const processResumeHandler = async (req: Request, res: Response) => {
     console.error('Error in processResumeHandler:', error);
     const statusCode =
       error?.code === 'FORBIDDEN' ? 403 :
-      error?.code === 'NOT_FOUND' ? 404 : 500;
+      error?.code === 'NOT_FOUND' || error?.code === 'RESUME_FILE_NOT_FOUND' ? 404 : 500;
     const structuredError = {
       success: false,
       code: error.code || 'INTERNAL_SERVER_ERROR',
@@ -436,7 +444,7 @@ export const reanalyzeResumeHandler = async (req: Request, res: Response) => {
 
     const statusCode =
       error?.code === 'FORBIDDEN' ? 403 :
-      error?.code === 'NOT_FOUND' ? 404 : 500;
+      error?.code === 'NOT_FOUND' || error?.code === 'RESUME_FILE_NOT_FOUND' ? 404 : 500;
 
     res.status(statusCode).json({
       success: false,

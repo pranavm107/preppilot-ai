@@ -426,5 +426,53 @@ describe('Backend Secure Storage Migration & Ownership Enforcement', () => {
       expect(resRecUrl.statusCode).toBe(503);
       expect(resRecUrl.body.code).toBe('SUPABASE_SERVICE_KEY_MISSING');
     });
+
+    it('maps missing Supabase Storage object errors to 404 RESUME_FILE_NOT_FOUND without exposing internal details', async () => {
+      mockGetAuth.mockReturnValue({ userId: 'user_A' });
+      mockGetDoc.mockResolvedValue({
+        exists: () => true,
+        data: () => ({
+          userId: 'user_A',
+          metadata: { storagePath: 'user_A/missing_res.pdf' },
+        }),
+      });
+      mockStorageCreateSignedUrl.mockResolvedValue({
+        data: null,
+        error: { message: 'Object not found', statusCode: '404' },
+      });
+
+      const res = createMockRes();
+      await getResumeSignedUrlHandler({ params: { id: 'missing_res' } } as any, res);
+
+      expect(res.statusCode).toBe(404);
+      expect(res.body).toEqual({
+        success: false,
+        code: 'RESUME_FILE_NOT_FOUND',
+        message: 'Resume PDF file is missing from storage. Please re-upload your resume.',
+      });
+    });
+
+    it('keeps non-404 Storage errors as 500 SIGNED_URL_FAILED without leaking internal Supabase error text', async () => {
+      mockGetAuth.mockReturnValue({ userId: 'user_A' });
+      mockGetDoc.mockResolvedValue({
+        exists: () => true,
+        data: () => ({
+          userId: 'user_A',
+          metadata: { storagePath: 'user_A/res_123.pdf' },
+        }),
+      });
+      mockStorageCreateSignedUrl.mockResolvedValue({
+        data: null,
+        error: { message: 'Internal bucket policy signature failure', statusCode: '500' },
+      });
+
+      const res = createMockRes();
+      await getResumeSignedUrlHandler({ params: { id: 'res_123' } } as any, res);
+
+      expect(res.statusCode).toBe(500);
+      expect(res.body.code).toBe('SIGNED_URL_FAILED');
+      expect(res.body.message).toBe('Failed to generate signed resume URL.');
+      expect(res.body.message).not.toContain('Internal bucket policy');
+    });
   });
 });

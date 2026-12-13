@@ -64,15 +64,44 @@ export const getInterview = async (interviewId: string): Promise<Interview | nul
   }
 };
 
+const resolveTimestampMs = (value: any): number => {
+  if (!value) return 0;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.getTime() : 0;
+  if (typeof value.toMillis === 'function') return value.toMillis();
+  if (typeof value.toDate === 'function') return value.toDate().getTime();
+  if (typeof value.seconds === 'number') return value.seconds * 1000;
+  return 0;
+};
+
+export const getInterviewCreatedAtMs = (interview: any): number => {
+  return resolveTimestampMs(interview?.createdAt) || resolveTimestampMs(interview?.metadata?.createdAt);
+};
+
 export const getUserInterviews = async (userId: string): Promise<Interview[]> => {
   try {
+    // Query only by userId so documents with metadata.createdAt (without top-level createdAt)
+    // are not silently excluded by Firestore orderBy('createdAt', 'desc').
     const q = query(
       collection(db, 'interviews'),
-      where('userId', '==', userId),
-      orderBy('createdAt', 'desc')
+      where('userId', '==', userId)
     );
     const querySnapshot = await getDocs(q);
-    return querySnapshot.docs.map(doc => doc.data() as Interview);
+    const interviews = querySnapshot.docs.map((docSnap) => {
+      const data = docSnap.data() as any;
+      return {
+        ...data,
+        id: data.id || docSnap.id,
+        createdAt: data.createdAt ?? data.metadata?.createdAt ?? null,
+      } as Interview;
+    });
+
+    interviews.sort((a, b) => getInterviewCreatedAtMs(b) - getInterviewCreatedAtMs(a));
+    return interviews;
   } catch (error) {
     console.error('Error fetching user interviews:', error);
     throw error;
