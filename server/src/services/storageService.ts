@@ -37,6 +37,14 @@ export const uploadResumeObject = async (
   return storagePath;
 };
 
+export const isStorageObjectNotFoundError = (error: any): boolean => {
+  if (!error) return false;
+  const msg = typeof error.message === 'string' ? error.message.toLowerCase() : '';
+  const status = error.statusCode ?? error.status;
+  if (msg.includes('bucket not found')) return false;
+  return msg.includes('object not found') || status === 404 || status === '404';
+};
+
 export const createResumeSignedUrl = async (
   userId: string,
   storagePath: string,
@@ -54,8 +62,15 @@ export const createResumeSignedUrl = async (
     .createSignedUrl(storagePath, expiresInSeconds);
 
   if (error || !data?.signedUrl) {
-    throw Object.assign(new Error(error?.message || 'Failed to create signed resume URL.'), {
+    if (isStorageObjectNotFoundError(error)) {
+      throw Object.assign(
+        new Error('Resume PDF file is missing from storage. Please re-upload your resume.'),
+        { code: 'RESUME_FILE_NOT_FOUND', statusCode: 404 }
+      );
+    }
+    throw Object.assign(new Error('Failed to create signed resume URL.'), {
       code: 'SIGNED_URL_FAILED',
+      statusCode: 500,
     });
   }
 
