@@ -9,6 +9,9 @@ vi.mock('@clerk/clerk-react', () => ({
   useUser: () => ({
     user: { id: 'test-user-123' },
   }),
+  useAuth: () => ({
+    getToken: vi.fn().mockResolvedValue('fake-token'),
+  }),
 }));
 
 vi.mock('../../services/resumeService');

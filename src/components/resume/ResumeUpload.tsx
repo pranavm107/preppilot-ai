@@ -48,10 +48,20 @@ export const ResumeUpload: React.FC<ResumeUploadProps> = ({ onUpload, isUploadin
   }, [isUploading, status]);
 
   const validateAndUpload = useCallback(async (file: File) => {
+    if (isUploading) return;
     setErrorMessage('');
-    if (file.type !== 'application/pdf') {
+    const isPdfMimeOrExt =
+      file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    if (!isPdfMimeOrExt) {
       setStatus('error');
       setErrorMessage("Only PDF files are allowed.");
+      setTimeout(() => setStatus('idle'), 4000);
+      return;
+    }
+
+    if (file.size === 0) {
+      setStatus('error');
+      setErrorMessage("The selected PDF file is empty.");
       setTimeout(() => setStatus('idle'), 4000);
       return;
     }
@@ -61,6 +71,24 @@ export const ResumeUpload: React.FC<ResumeUploadProps> = ({ onUpload, isUploadin
       setErrorMessage("File exceeds the maximum size of 5MB.");
       setTimeout(() => setStatus('idle'), 4000);
       return;
+    }
+
+    // Verify PDF magic bytes (%PDF-) when Blob.slice().text() is available in browser
+    if (typeof file.slice === 'function') {
+      try {
+        const slice = file.slice(0, 5);
+        if (typeof slice.text === 'function') {
+          const header = await slice.text();
+          if (header && header !== '%PDF-') {
+            setStatus('error');
+            setErrorMessage("The selected file does not appear to be a valid PDF.");
+            setTimeout(() => setStatus('idle'), 4000);
+            return;
+          }
+        }
+      } catch {
+        // Ignore slice read errors in non-standard environments
+      }
     }
 
     try {
@@ -82,7 +110,7 @@ export const ResumeUpload: React.FC<ResumeUploadProps> = ({ onUpload, isUploadin
       }
       setTimeout(() => setStatus('idle'), 6000);
     }
-  }, [onUpload]);
+  }, [onUpload, isUploading]);
 
   const handleDrag = useCallback((e: React.DragEvent) => {
     e.preventDefault();

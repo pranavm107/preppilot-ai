@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FileText, Star, Trash2, Calendar, HardDrive, Loader2 } from 'lucide-react';
+import { FileText, Star, Trash2, Calendar, HardDrive, Loader2, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
 import { motion } from 'framer-motion';
 import type { Resume } from '../../types';
 
@@ -7,6 +7,7 @@ interface ResumeCardProps {
   resume: Resume;
   onSetDefault: (id: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  onRetryAnalysis?: (id: string) => Promise<void>;
 }
 
 const formatBytes = (bytes: number, decimals = 2) => {
@@ -21,10 +22,42 @@ const formatBytes = (bytes: number, decimals = 2) => {
 export const ResumeCard: React.FC<ResumeCardProps> = ({ 
   resume, 
   onSetDefault, 
-  onDelete
+  onDelete,
+  onRetryAnalysis
 }) => {
   const [isDeleting, setIsDeleting] = useState(false);
   const [isSettingDefault, setIsSettingDefault] = useState(false);
+  const [isRetrying, setIsRetrying] = useState(false);
+
+  const rawState = resume.status?.state || '';
+  const extractedText = (resume.analysis?.normalizedText || resume.analysis?.parsedText || '').trim();
+  const hasAnalysis = Boolean(
+    extractedText.length > 0 &&
+    (resume.analysis?.structuredResume || resume.analysis?.aiAnalysis)
+  );
+  const isProcessing = ['PROCESSING', 'PARSING', 'NORMALIZING', 'STRUCTURING', 'AI_ANALYZING'].includes(rawState);
+  const isFailedState = rawState === 'FAILED' || rawState === 'AI_ANALYSIS_FAILED';
+  const isFailed = !hasAnalysis && isFailedState;
+  const latestRetryFailed = hasAnalysis && isFailedState;
+  const statusLabel = isProcessing
+    ? 'Processing'
+    : hasAnalysis
+      ? 'Analyzed'
+      : isFailed
+        ? 'Analysis Failed'
+        : 'Not Analyzed';
+
+  const handleRetry = async () => {
+    if (!onRetryAnalysis) return;
+    try {
+      setIsRetrying(true);
+      await onRetryAnalysis(resume.id);
+    } catch (error) {
+      console.error(error);
+    } finally {
+      setIsRetrying(false);
+    }
+  };
 
   const handleDelete = async () => {
     try {
@@ -91,11 +124,47 @@ export const ResumeCard: React.FC<ResumeCardProps> = ({
               <HardDrive className="w-3 h-3 text-slate-400" />
               <span>{formatBytes(resume.metadata?.fileSize || (resume as any).fileSize)}</span>
             </div>
+            <span
+              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-medium ${
+                statusLabel === 'Analyzed'
+                  ? 'bg-emerald-50 text-emerald-700'
+                  : statusLabel === 'Processing'
+                    ? 'bg-blue-50 text-blue-700'
+                    : statusLabel === 'Analysis Failed'
+                      ? 'bg-rose-50 text-rose-700'
+                      : 'bg-amber-50 text-amber-700'
+              }`}
+            >
+              {statusLabel === 'Analyzed' && <CheckCircle2 className="w-2.5 h-2.5" />}
+              {statusLabel === 'Processing' && <Loader2 className="w-2.5 h-2.5 animate-spin" />}
+              {(statusLabel === 'Analysis Failed' || statusLabel === 'Not Analyzed') && <AlertCircle className="w-2.5 h-2.5" />}
+              {statusLabel}
+            </span>
           </div>
+          {isFailed && resume.status?.error?.message && (
+            <p className="text-[11px] text-rose-600 mt-1 line-clamp-2">
+              {resume.status.error.message}
+            </p>
+          )}
+          {latestRetryFailed && (
+            <p className="text-[11px] text-amber-700 mt-1 line-clamp-2">
+              Latest retry failed; earlier valid analysis is preserved.
+            </p>
+          )}
         </div>
       </div>
 
       <div className="flex items-center justify-between gap-2 mt-3.5 pt-2.5 border-t border-slate-100">
+        {!hasAnalysis && !isProcessing && onRetryAnalysis && (
+          <button
+            onClick={handleRetry}
+            disabled={isRetrying || isDeleting || isSettingDefault}
+            className="text-xs font-medium text-amber-700 bg-amber-50 hover:bg-amber-100 px-2.5 h-7.5 rounded-md flex items-center justify-center gap-1 transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            {isRetrying ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+            Retry Analysis
+          </button>
+        )}
         <button
           onClick={handleSetDefault}
           disabled={resume.isDefault || isSettingDefault || isDeleting}
