@@ -33,9 +33,13 @@ const Interview: React.FC = () => {
   }, [user?.id, interviews.length, resumes.length, refreshInterviews, refreshResumes]);
 
   const interview = useMemo(() => {
-    if (!idFragment || interviews.length === 0) return null;
-    return interviews.find(i => i.id.startsWith(idFragment));
-  }, [interviews, idFragment]);
+    if (!slug || interviews.length === 0) return null;
+    return (
+      interviews.find(i => i.id === slug) ||
+      (idFragment ? interviews.find(i => i.id.startsWith(idFragment)) : null) ||
+      null
+    );
+  }, [interviews, slug, idFragment]);
 
   const resume = useMemo(() => {
     if (!interview?.resumeId || resumes.length === 0) return null;
