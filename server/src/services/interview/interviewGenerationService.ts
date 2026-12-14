@@ -120,7 +120,7 @@ export const generateInterview = async (
     resumeId: resumeId || null,
     company: settings.targetCompany,
     role: settings.targetRole,
-    difficulty: "MIXED", // Difficulty is managed at question level now
+    difficulty: settings.difficulty || "MIXED", // Preserve explicit difficulty when provided
     settings,
     metadata,
     blueprint,
