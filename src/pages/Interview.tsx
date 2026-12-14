@@ -6,7 +6,7 @@ import { useResume } from '../hooks/useResume';
 import { getSignedResumeUrl } from '../services/resumeService';
 import { InterviewStatusBadge } from '../components/interview/InterviewStatusBadge';
 import { CompanyLogo } from '../components/interview/CompanyLogo';
-import { Building, Clock, Target, Calendar, FileText, Activity, Layers, ArrowLeft, Play, CheckCircle2, Circle, Eye, FileBadge2 } from 'lucide-react';
+import { Building, Clock, Target, Calendar, FileText, Activity, Layers, ArrowLeft, Play, CheckCircle2, Circle, Eye, FileBadge2, Briefcase, Mic, Volume2, Loader2 } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { motion } from 'framer-motion';
@@ -18,6 +18,7 @@ const Interview: React.FC = () => {
   const { user } = useUser();
   const { getToken } = useAuth();
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [isStarting, setIsStarting] = useState(false);
   const { interviews, loading, refreshInterviews, startInterview } = useInterview();
   const { resumes, loading: loadingResumes, refreshResumes } = useResume();
   
@@ -315,29 +316,134 @@ const Interview: React.FC = () => {
         {/* Main Interface Area */}
         <div className="lg:col-span-2 h-full">
           <motion.div 
-            initial={{ opacity: 0, y: 15 }}
+            initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.25 }}
-            className="bg-white rounded-xl p-5 sm:p-6 border border-slate-200/90 shadow-xs min-h-[300px] h-full flex flex-col items-center justify-center text-center"
+            transition={{ delay: 0.2 }}
+            className="bg-white rounded-xl p-6 sm:p-8 border border-slate-200/90 shadow-xs min-h-[340px] h-full flex flex-col items-center justify-center"
           >
             {interview.status === 'Draft' || interview.status === 'Ready' ? (
-              <div className="max-w-md w-full">
-                <div className="w-14 h-14 bg-blue-50 rounded-full flex items-center justify-center mx-auto mb-4 shadow-inner border border-blue-100">
-                  <Play size={24} className="text-blue-600 ml-0.5" />
+              <div className="max-w-lg w-full space-y-6 text-left">
+                {/* Welcome Section */}
+                <div className="text-center space-y-2.5">
+                  <div className="w-12 h-12 bg-blue-50 rounded-xl flex items-center justify-center mx-auto border border-blue-100 text-blue-600 shadow-2xs">
+                    <Play size={20} className="ml-0.5" />
+                  </div>
+                  <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                    Your next opportunity starts here.
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-md mx-auto">
+                    Every great interview begins with preparation. Take a deep breath, trust what you know, and give it your best.
+                  </p>
                 </div>
-                <h3 className="text-lg sm:text-xl font-bold text-slate-900 mb-2">Ready to Begin?</h3>
-                <p className="text-xs sm:text-sm text-slate-500 mb-5 px-2 leading-relaxed">
-                  Your AI mock interview for <strong className="text-slate-700">{interview.role}</strong> at <strong className="text-slate-700">{interview.company}</strong> is ready. The session is estimated to take {interview.duration} minutes.
-                </p>
-                <Button 
-                  onClick={() => startInterview(interview.id)}
-                  className="bg-blue-600 hover:bg-blue-700 h-9 px-6 text-xs sm:text-sm rounded-lg font-medium shadow-xs w-full sm:w-auto transition-all active:scale-[0.98] cursor-pointer"
-                >
-                  Start Session Now
-                </Button>
+
+                {/* Compact Interview Information */}
+                <div className="bg-slate-50/80 border border-slate-200/80 rounded-xl p-3.5 sm:p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <Briefcase size={15} className="text-blue-600 mt-0.5 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-medium text-slate-500">Role</p>
+                      <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate" title={interview.role}>
+                        {interview.role}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <Building size={15} className="text-indigo-600 mt-0.5 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-medium text-slate-500">Company</p>
+                      <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate" title={interview.company}>
+                        {interview.company}
+                      </p>
+                    </div>
+                  </div>
+
+                  {typeof interview.interviewType === 'string' && interview.interviewType.trim().length > 0 && (
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <Layers size={15} className="text-blue-600 mt-0.5 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-medium text-slate-500">Interview Type</p>
+                        <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
+                          {interview.interviewType.trim()}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {typeof interview.duration === 'number' && Number.isFinite(interview.duration) && interview.duration > 0 && (
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <Clock size={15} className="text-indigo-600 mt-0.5 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-medium text-slate-500">Estimated Duration</p>
+                        <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
+                          {interview.duration} minutes
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Preparation Checklist */}
+                <div className="space-y-2.5 px-1">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Quick Preparation Checklist
+                  </p>
+                  <ul className="space-y-2.5">
+                    <li className="flex items-center gap-2.5 text-xs sm:text-sm text-slate-600">
+                      <span className="w-6 h-6 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                        <Volume2 size={14} />
+                      </span>
+                      <span>Find a quiet and comfortable place.</span>
+                    </li>
+                    <li className="flex items-center gap-2.5 text-xs sm:text-sm text-slate-600">
+                      <span className="w-6 h-6 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                        <Mic size={14} />
+                      </span>
+                      <span>Make sure your microphone, camera, and internet connection are ready.</span>
+                    </li>
+                    <li className="flex items-center gap-2.5 text-xs sm:text-sm text-slate-600">
+                      <span className="w-6 h-6 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                        <CheckCircle2 size={14} />
+                      </span>
+                      <span>Take your time and answer confidently.</span>
+                    </li>
+                  </ul>
+                </div>
+
+                {/* Primary Action */}
+                <div className="pt-1 text-center">
+                  <Button
+                    type="button"
+                    onClick={async () => {
+                      if (isStarting) return;
+                      setIsStarting(true);
+                      try {
+                        await startInterview(interview.id);
+                      } finally {
+                        setIsStarting(false);
+                      }
+                    }}
+                    disabled={isStarting}
+                    aria-busy={isStarting}
+                    className="bg-blue-600 hover:bg-blue-700 text-white h-10 px-7 text-sm rounded-lg font-medium shadow-xs hover:shadow-sm w-full sm:w-auto transition-all duration-150 active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+                  >
+                    {isStarting ? (
+                      <>
+                        <Loader2 size={15} className="mr-1.5 animate-spin" /> Starting...
+                      </>
+                    ) : (
+                      <>
+                        <Play size={15} className="mr-1.5" /> Start My Interview
+                      </>
+                    )}
+                  </Button>
+                  <p className="text-xs text-slate-500 mt-2.5">
+                    You&apos;ve got this. Focus on one question at a time.
+                  </p>
+                </div>
               </div>
             ) : (
-              <p className="text-xs sm:text-sm text-slate-500 px-4">
+              <p className="text-xs sm:text-sm text-slate-500 px-4 text-center">
                 AI Interview Session Interface
               </p>
             )}

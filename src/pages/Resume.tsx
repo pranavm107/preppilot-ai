@@ -8,7 +8,7 @@ import { AppBreadcrumb } from '../components/dashboard/AppBreadcrumb';
 import { motion } from 'framer-motion';
 
 const Resume: React.FC = () => {
-  const { resumes, loading, error, warning, uploadResume, deleteResume, setDefaultResume } = useResume();
+  const { resumes, loading, error, warning, uploadResume, deleteResume, setDefaultResume, retryAnalysis } = useResume();
   const [isUploading, setIsUploading] = useState(false);
 
   const handleUpload = async (file: File) => {
@@ -81,7 +81,8 @@ const Resume: React.FC = () => {
             <ResumeList 
               resumes={resumes} 
               onSetDefault={setDefaultResume} 
-              onDelete={deleteResume} 
+              onDelete={deleteResume}
+              onRetryAnalysis={retryAnalysis}
             />
           )}
         </motion.div>

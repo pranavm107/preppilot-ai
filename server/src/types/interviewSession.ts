@@ -1,3 +1,5 @@
+import type { ConversationState } from './conversationalInterview';
+
 export enum InterviewSessionState {
   CREATED = 'CREATED',
   READY = 'READY',
@@ -103,4 +105,5 @@ export interface InterviewSession {
     skill: string;
     score: number;
   }[];
+  conversationState?: ConversationState;
 }

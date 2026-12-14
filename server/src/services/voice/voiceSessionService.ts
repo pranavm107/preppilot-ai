@@ -101,7 +101,9 @@ export class VoiceSessionService extends EventEmitter {
 
   public async speak(text: string): Promise<Buffer | null> {
     if (this.session.speakerState === 'muted') return null;
-    
+
+    // Clear any stale candidate transcript before AI speaks so echo cannot bleed into next turn
+    this.clearTranscript();
     this.emit(VoiceEvent.AI_SPEAKING);
     // Pause listening while AI is speaking
     this.silenceDetectionService.stopListening();

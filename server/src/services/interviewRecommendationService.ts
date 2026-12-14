@@ -26,27 +26,91 @@ export const getSuggestedInterview = async (
   const dashboardMeta = await getDashboardMetadata(userId);
   const careerProfileData = dashboardMeta.rawProfile;
 
-  // 2. Validate Resume if provided
+  // 2. Validate Resume if provided (or selected in career profile, or latest active)
   let validatedResumeId: string | undefined = undefined;
+  let selectedResumeData: any = undefined;
   let resumeSkills: string[] = [];
+  let resumeRecommendedRoles: string[] = [];
   let resumeHasAnalysis = false;
-  
+
+  const requestedResumeId = options?.resumeId || careerProfileData?.profile?.selectedResumeId;
+
+  let extractedText = '';
+  let resumeAnalysisWarning: string | undefined = undefined;
+
   if (options?.resumeId) {
     const resumeData = dashboardMeta.rawResumes?.find((r: any) => r.id === options.resumeId);
     if (!resumeData) {
       throw new Error("Unauthorized: Resume does not belong to the user or not found");
     }
+    selectedResumeData = resumeData;
     validatedResumeId = options.resumeId;
-    resumeHasAnalysis = !!resumeData?.analysis?.structuredResume;
-    resumeSkills = resumeData?.analysis?.skills || resumeData?.skills || [];
-  } else if (dashboardMeta.activeResume) {
-    // Fallback to latest resume if none provided and user has one
-    validatedResumeId = dashboardMeta.activeResume.id;
-    resumeHasAnalysis = dashboardMeta.activeResume.hasAnalysis;
-    const lrData = dashboardMeta.rawResumes?.find((r: any) => r.id === validatedResumeId);
-    if (lrData) {
-      resumeSkills = lrData.analysis?.skills || lrData.skills || [];
+  } else if (requestedResumeId) {
+    // Never silently substitute a different default resume when selectedResumeId is configured
+    const resumeData = dashboardMeta.rawResumes?.find((r: any) => r.id === requestedResumeId);
+    if (resumeData) {
+      selectedResumeData = resumeData;
+      validatedResumeId = requestedResumeId;
     }
+  } else if (dashboardMeta.activeResume) {
+    validatedResumeId = dashboardMeta.activeResume.id;
+    selectedResumeData = dashboardMeta.rawResumes?.find((r: any) => r.id === validatedResumeId);
+  }
+
+  if (requestedResumeId && !selectedResumeData && !options?.resumeId) {
+    resumeAnalysisWarning =
+      'Your previously selected resume could not be found. This recommendation uses your career profile only.';
+  }
+
+  if (selectedResumeData) {
+    extractedText = (selectedResumeData?.analysis?.normalizedText || selectedResumeData?.analysis?.parsedText || '').trim();
+    const candidateSkills: string[] = selectedResumeData?.analysis?.skills || selectedResumeData?.skills || [];
+    const hasCompletedStructureOrAi = Boolean(
+      selectedResumeData?.analysis?.structuredResume || selectedResumeData?.analysis?.aiAnalysis
+    );
+    resumeHasAnalysis = Boolean(extractedText.length > 0 && hasCompletedStructureOrAi);
+
+    if (resumeHasAnalysis) {
+      resumeSkills = candidateSkills;
+      resumeRecommendedRoles =
+        selectedResumeData?.analysis?.structuredResume?.recommendedRoles ||
+        selectedResumeData?.analysis?.recommendedRoles ||
+        [];
+    } else {
+      resumeSkills = [];
+      resumeRecommendedRoles = [];
+      resumeAnalysisWarning =
+        'Your selected resume does not have completed extracted text/analysis yet. This recommendation uses your career profile only.';
+    }
+  }
+
+  logger.info({
+    event: 'recommendation.resume_provenance',
+    userId,
+    requestId: options?.requestId,
+    selectedResumeId: validatedResumeId || null,
+    resumeStatus: selectedResumeData?.status?.state || (validatedResumeId ? 'UNKNOWN' : 'NONE'),
+    resumeHasAnalysis,
+    usedResumeContext: Boolean(validatedResumeId && resumeHasAnalysis),
+  });
+
+  const profileSkills: string[] = Array.isArray(careerProfileData?.profile?.technicalSkills)
+    ? careerProfileData.profile.technicalSkills
+    : [];
+  const mergedSkills = Array.from(new Set([...profileSkills, ...resumeSkills])).filter(Boolean);
+
+  const resolvedTargetRole =
+    careerProfileData?.profile?.targetRole?.trim() ||
+    careerProfileData?.profile?.recommendedRoles?.[0]?.trim() ||
+    resumeRecommendedRoles[0]?.trim() ||
+    undefined;
+
+  if (!resolvedTargetRole) {
+    return {
+      status: 'incomplete_profile',
+      message: 'We need a target role (from your Career Profile or analyzed resume) to personalize your interview.',
+      missingFields: ['targetRole']
+    };
   }
 
   // Extract recent difficulties
@@ -71,14 +135,23 @@ export const getSuggestedInterview = async (
   const context: RecommendationContext = {
     userId,
     profile: {
-      targetRole: careerProfileData?.profile?.targetRole || careerProfileData?.profile?.recommendedRoles?.[0],
+      targetRole: resolvedTargetRole,
       targetCompany: careerProfileData?.profile?.targetCompany,
       experienceLevel: careerProfileData?.profile?.experienceLevel,
+      technicalSkills: profileSkills,
+      careerGoals: careerProfileData?.profile?.careerGoals,
+      preferredInterviewType: careerProfileData?.profile?.preferredInterviewType,
     },
     resume: {
       id: validatedResumeId,
-      skills: resumeSkills,
-      hasAnalysis: resumeHasAnalysis
+      skills: mergedSkills,
+      hasAnalysis: resumeHasAnalysis,
+      ...(resumeHasAnalysis && extractedText.trim()
+        ? { extractedTextSnippet: extractedText.trim().slice(0, 1500) }
+        : {}),
+      ...(resumeHasAnalysis && resumeRecommendedRoles.length > 0
+        ? { recommendedRoles: resumeRecommendedRoles }
+        : {}),
     },
     performance: {
       completedInterviews: dashboardMeta.stats.completedInterviews,
@@ -102,24 +175,26 @@ export const getSuggestedInterview = async (
   // 4. Delegate to Recommendation Engine (C4 - Baseline)
   const baselineDecision = recommendInterview(context);
 
-  // 5. Delegate to AI Service (C5 - Enrichment)
-  const aiEnhancement = await enrichRecommendation(context, baselineDecision);
-  
+  // 5. Delegate to AI Service (C5 - Enrichment) with safe deterministic fallback
+  let aiEnhancement = null;
+  try {
+    aiEnhancement = await enrichRecommendation(context, baselineDecision);
+  } catch (aiErr: any) {
+    logger.warn({
+      event: 'recommendation.ai_fallback',
+      userId,
+      requestId: options?.requestId,
+      reason: aiErr?.message || 'AI enrichment unavailable',
+    });
+  }
+
   // 6. Safe Merge C4 + C5
   const finalDecision = mergeAIRecommendation(baselineDecision, aiEnhancement);
   const aiGenerationDurationMs = Date.now() - aiStartTime;
 
   // 7. Apply fallbacks and map to SuggestedInterview contract
-  let targetRole = context.profile.targetRole;
-  if (!targetRole) {
-    return {
-      status: 'incomplete_profile',
-      message: 'We need a little more information to personalize your interview. Complete your profile',
-      missingFields: ['targetRole']
-    };
-  }
-
-  let targetCompany = context.profile.targetCompany || "Tech Industry";
+  const targetRole = resolvedTargetRole;
+  const targetCompany = context.profile.targetCompany || "Tech Industry";
   
   let experienceLevel = context.profile.experienceLevel as any || "Mid";
   const validExpLevels = ["Student", "Junior", "Mid", "Senior", "Lead"];
@@ -130,6 +205,20 @@ export const getSuggestedInterview = async (
       experienceLevel = "Mid";
     }
   }
+
+  // Calculate actual personalization status from available signals
+  const personalizationFactors: string[] = ['Target role'];
+  if (mergedSkills.length > 0) personalizationFactors.push('Technical skills');
+  if (context.resume.id && context.resume.hasAnalysis) personalizationFactors.push('Resume context');
+  if (context.profile.careerGoals) personalizationFactors.push('Career goals');
+  if (context.performance.completedInterviews > 0) personalizationFactors.push('Past interview performance');
+
+  const personalizationLevel: 'High' | 'Medium' | 'Basic' =
+    personalizationFactors.length >= 4
+      ? 'High'
+      : personalizationFactors.length >= 2
+        ? 'Medium'
+        : 'Basic';
 
   const suggestedInterview: SuggestedInterview = {
     targetRole,
@@ -143,7 +232,10 @@ export const getSuggestedInterview = async (
     focusAreas: finalDecision.focusAreas,
     recommendationReason: finalDecision.recommendationReason,
     recommendationSource: finalDecision.recommendationSource,
-    generatedAt: new Date().toISOString()
+    generatedAt: new Date().toISOString(),
+    personalizationLevel,
+    personalizationFactors,
+    ...(resumeAnalysisWarning ? { resumeAnalysisWarning } : {}),
   };
 
   const totalDurationMs = Date.now() - startTime;

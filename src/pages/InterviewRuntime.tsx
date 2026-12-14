@@ -1,195 +1,181 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { useUser } from '@clerk/clerk-react';
 import { useInterviewSession } from '../hooks/useInterviewSession';
 import { useVoiceInterview } from '../hooks/useVoiceInterview';
-import { VoiceControls } from '../components/voice/VoiceControls';
-import { VoiceVisualizer } from '../components/voice/VoiceVisualizer';
+import { AiInterviewerStage } from '../components/voice/AiInterviewerStage';
+import { VoiceInterviewControls } from '../components/voice/VoiceInterviewControls';
 import { LiveTranscript } from '../components/voice/LiveTranscript';
-import { Loader2, Play, SkipForward, CheckCircle2, MessageSquare, Mic } from 'lucide-react';
+import { VoiceErrorPanel } from '../components/voice/VoiceErrorPanel';
+import {
+  Loader2,
+  Play,
+  CheckCircle2,
+  Mic,
+  Briefcase,
+  Building,
+  Layers,
+  Clock,
+  Volume2,
+  Send,
+  Sparkles,
+} from 'lucide-react';
 import { InterviewAnalyticsPanel } from '../components/interview/analytics/InterviewAnalyticsPanel';
-
 import { useUiStore } from '../stores/uiStore';
 
-const SessionTimer: React.FC<{ startedAt?: string, isComplete: boolean, fallbackElapsedSeconds?: number }> = ({ startedAt, isComplete, fallbackElapsedSeconds = 0 }) => {
+const SessionTimer: React.FC<{
+  startedAt?: string;
+  isComplete: boolean;
+  fallbackElapsedSeconds?: number;
+}> = ({ startedAt, isComplete, fallbackElapsedSeconds = 0 }) => {
   const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
     if (isComplete) return;
-    
+
     let interval: ReturnType<typeof setInterval>;
     if (startedAt) {
       const start = new Date(startedAt).getTime();
-      const update = () => setElapsed(Math.floor((Date.now() - start) / 1000));
+      const update = () => setElapsed(Math.max(0, Math.floor((Date.now() - start) / 1000)));
       update();
       interval = setInterval(update, 1000);
     } else {
       setElapsed(fallbackElapsedSeconds);
-      interval = setInterval(() => setElapsed(prev => prev + 1), 1000);
+      interval = setInterval(() => setElapsed((prev) => prev + 1), 1000);
     }
     return () => clearInterval(interval);
   }, [startedAt, isComplete, fallbackElapsedSeconds]);
 
   const m = Math.floor(elapsed / 60);
   const s = elapsed % 60;
-  return <div className="flex items-center gap-2 text-slate-700 bg-slate-100 px-3 py-1.5 rounded-lg font-medium text-sm">
-    <span>⏱</span>
-    <span>{m}:{s.toString().padStart(2, '0')}</span>
-  </div>;
+  return (
+    <div className="flex items-center gap-1.5 text-slate-700 bg-slate-100 px-3 py-1 rounded-lg font-medium text-xs sm:text-sm">
+      <Clock size={14} className="text-slate-500" />
+      <span>
+        {m}:{s.toString().padStart(2, '0')}
+      </span>
+    </div>
+  );
 };
 
 const InterviewRuntime: React.FC = () => {
   const { sessionId } = useParams<{ sessionId: string }>();
   const navigate = useNavigate();
+  const { user } = useUser();
   const setFocusMode = useUiStore((state) => state.setFocusMode);
 
-  const { 
-    session, interview, liveEvaluation, loading, error, reportPending, 
-    decision, difficulty, remainingQuestions, remainingTime, confidence,
-    adaptiveResult, communicationAnalytics, speechTimeline, analyticsError, loadingAnalytics,
-    startSession, nextQuestion, submitAnswer, skipQuestion, elapsedSeconds 
+  const {
+    session,
+    interview,
+    liveEvaluation,
+    loading,
+    error,
+    reportPending: sessionReportPending,
+    decision,
+    difficulty,
+    remainingQuestions,
+    remainingTime,
+    confidence,
+    adaptiveResult,
+    communicationAnalytics,
+    speechTimeline,
+    analyticsError,
+    loadingAnalytics,
+    startSession,
+    elapsedSeconds,
   } = useInterviewSession(sessionId);
 
-  const [currentAnswer, setCurrentAnswer] = useState('');
-  const [questionStartTime, setQuestionStartTime] = useState<string | null>(null);
-  const [isVoiceMode, setIsVoiceMode] = useState(false);
-  const [dynamicQuestion, setDynamicQuestion] = useState<any>(null);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const [isStarting, setIsStarting] = useState(false);
+  const [showTranscript, setShowTranscript] = useState(true);
+  const [showTextFallback, setShowTextFallback] = useState(false);
+  const [fallbackInput, setFallbackInput] = useState('');
+  const [isCompletedLocal, setIsCompletedLocal] = useState(false);
+  const [localReportPending, setLocalReportPending] = useState(false);
+  const hasAutoStartedRef = useRef(false);
+
+  const voice = useVoiceInterview(session?.id, {
+    autoTurnProcessing: true,
+    candidateName: user?.firstName || user?.fullName || undefined,
+    onSessionCompleted: (res) => {
+      setIsCompletedLocal(true);
+      setLocalReportPending(res.reportPending);
+    },
+  });
+
+  const isSessionActive =
+    session?.state === 'STARTED' || session?.state === 'ASKING' || session?.state === 'PAUSED';
+  const isSessionComplete =
+    isCompletedLocal ||
+    session?.state === 'COMPLETED' ||
+    voice.conversationalPhase === 'COMPLETED';
+  const effectiveReportPending = localReportPending || sessionReportPending;
 
   useEffect(() => {
-    if (session?.state === 'STARTED' || session?.state === 'ASKING') {
+    if (isSessionActive && !isSessionComplete) {
       setFocusMode(true);
     } else {
       setFocusMode(false);
     }
     return () => setFocusMode(false);
-  }, [session?.state, setFocusMode]);
+  }, [isSessionActive, isSessionComplete, setFocusMode]);
 
+  // Automatically initialize voice + conversation when entering an active session
   useEffect(() => {
-    if ((session?.state === 'STARTED' || session?.state === 'ASKING') && !questionStartTime) {
-      setQuestionStartTime(new Date().toISOString());
+    if (
+      session?.id &&
+      isSessionActive &&
+      !isSessionComplete &&
+      !hasAutoStartedRef.current
+    ) {
+      hasAutoStartedRef.current = true;
+      void (async () => {
+        await voice.startVoice();
+        await voice.initConversation();
+      })();
     }
-  }, [session?.state, session?.progress.currentQuestionIndex, questionStartTime]);
+  }, [session?.id, isSessionActive, isSessionComplete, voice]);
 
   useEffect(() => {
-    if (session?.state === 'COMPLETED' && !reportPending) {
-      // Auto-redirect to the report page after a short delay
+    if (isSessionComplete && !effectiveReportPending && session?.id) {
       const timer = setTimeout(() => {
         navigate(`/report/${session.id}`);
       }, 1500);
       return () => clearTimeout(timer);
     }
-  }, [session?.state, session?.id, navigate, reportPending]);
-
-  const handleExit = () => {
-    if (session?.state === 'STARTED' || session?.state === 'ASKING') {
-      setShowExitConfirm(true);
-    } else {
-      navigate('/dashboard');
-    }
-  };
-
-  const confirmExit = () => {
-    setFocusMode(false);
-    navigate('/dashboard');
-  };
-
-  const currentQuestion = dynamicQuestion || (session?.progress?.currentQuestionIndex !== undefined && session.progress.currentQuestionIndex >= 0 && interview?.questions
-    ? interview.questions[session.progress.currentQuestionIndex]
-    : null);
-
-  const getInterviewTitle = (type: string) => {
-    if (!type) return 'Interview';
-    const lower = type.toLowerCase();
-    if (lower.includes('technical')) return 'Technical Interview';
-    if (lower.includes('behavioral')) return 'Behavioral Interview';
-    if (lower.includes('mcq')) return 'MCQ Interview';
-    if (lower.includes('resume')) return 'Resume-Based Interview';
-    if (lower.includes('hr')) return 'HR Interview';
-    return `${type} Interview`;
-  };
-
-  const interviewTitle = getInterviewTitle(interview?.interviewType || '');
-  const interviewSubtitle = interview?.company ? `${interview.role} · ${interview.company}` : interview?.role;
-  const currentQNum = (session?.progress?.currentQuestionIndex ?? 0) + 1;
-  const totalQNum = session?.progress?.totalQuestions ?? 1;
-  const progressPercent = Math.min(100, Math.max(0, (currentQNum / totalQNum) * 100));
+  }, [isSessionComplete, effectiveReportPending, session?.id, navigate]);
 
   const handleStart = async () => {
-    await startSession();
-  };
-
-  const handleSkip = async () => {
-    await skipQuestion();
-  };
-
-  const isSubmittingRef = React.useRef(false);
-
-  const handleSubmit = React.useCallback(async (overrideAnswer?: string, shouldAdvance = true) => {
-    if (!currentQuestion || !questionStartTime || !session || isSubmittingRef.current) return;
-    const answerToSubmit = overrideAnswer || currentAnswer;
-    if (!answerToSubmit.trim()) return;
-
-    isSubmittingRef.current = true;
+    if (loading || isStarting) return;
+    setIsStarting(true);
     try {
-      const responseData = await submitAnswer(currentQuestion.id || `q_${session.progress.currentQuestionIndex}`, answerToSubmit, questionStartTime, answerToSubmit.split(' ').length);
-      setCurrentAnswer('');
-      setQuestionStartTime(null);
-      if (responseData?.nextQuestion) {
-        setDynamicQuestion(responseData.nextQuestion);
-      } else if (shouldAdvance) {
-        setDynamicQuestion(null);
-        await nextQuestion();
-      }
+      await startSession();
     } finally {
-      isSubmittingRef.current = false;
-    }
-  }, [currentQuestion, questionStartTime, session, currentAnswer, submitAnswer, nextQuestion]);
-
-  const handleSubmitRef = React.useRef(handleSubmit);
-  useEffect(() => {
-    handleSubmitRef.current = handleSubmit;
-  }, [handleSubmit]);
-
-  const voice = useVoiceInterview(session?.id, {
-    onFinishAnswer: async (transcript) => {
-      if (isVoiceMode && transcript.trim()) {
-        try {
-          await handleSubmitRef.current(transcript, false); // submit but do NOT advance
-          voice.setInterviewState('SHOW_FEEDBACK');
-        } catch (e) {
-          console.error(e);
-          voice.setInterviewState('READY');
-        }
-      } else {
-        voice.setInterviewState('READY');
-      }
-    }
-  });
-
-  const getVoiceStatusText = () => {
-    if (!isVoiceMode) return '';
-    if (voice.connectionStatus === 'connecting') return 'Checking microphone and voice connection...';
-    if (voice.connectionStatus === 'error') return 'Voice unavailable. We couldn\'t connect to the voice service.';
-    
-    switch (voice.interviewState) {
-      case 'READY': return '✓ Voice ready. Press "Start Answer" when you are ready to speak.';
-      case 'LISTENING': return 'Listening...';
-      case 'PAUSED': return 'Waiting for you to continue...';
-      case 'SUBMITTING': return 'Submitting your answer...';
-      case 'SCORING': return 'Evaluating your response...';
-      case 'GENERATING_REPORT': return 'Generating your interview report...';
-      case 'REPORT_PENDING': return 'Report generation pending.';
-      case 'SHOW_FEEDBACK': return 'Answer submitted. You may proceed to the next question.';
-      default: return '';
+      setIsStarting(false);
     }
   };
 
-  // Read question aloud when it changes
-  useEffect(() => {
-    if (isVoiceMode && currentQuestion && session?.state === 'ASKING') {
-      voice.replayQuestion(currentQuestion.question);
+  const handleEndInterview = async () => {
+    setShowExitConfirm(false);
+    await voice.endConversation();
+    setIsCompletedLocal(true);
+  };
+
+  const handleTogglePause = async () => {
+    if (voice.conversationalPhase === 'PAUSED' || voice.audioState === 'PAUSED') {
+      await voice.resumeConversation();
+    } else {
+      await voice.pauseConversation();
     }
-  }, [currentQuestion, isVoiceMode, session?.state, voice]);
+  };
+
+  const handleFallbackSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = fallbackInput.trim();
+    if (!trimmed || voice.audioState === 'PROCESSING') return;
+    setFallbackInput('');
+    await voice.submitTurn(trimmed);
+  };
 
   if (loading && !session) {
     return (
@@ -204,269 +190,423 @@ const InterviewRuntime: React.FC = () => {
       <div className="p-8 text-center text-rose-600">
         <p>Failed to load interview session.</p>
         <p className="text-sm opacity-70">{error}</p>
-        <button onClick={() => navigate('/dashboard')} className="mt-4 px-4 py-2 bg-slate-100 rounded-lg">Return to Dashboard</button>
+        <button
+          onClick={() => navigate('/dashboard')}
+          className="mt-4 px-4 py-2 bg-slate-100 text-slate-700 rounded-lg text-sm font-medium"
+        >
+          Return to Dashboard
+        </button>
       </div>
     );
   }
 
-  const isFocused = session.state === 'STARTED' || session.state === 'ASKING';
+  const getInterviewTitle = (type: string) => {
+    if (!type) return 'AI Mock Interview';
+    const lower = type.toLowerCase();
+    if (lower.includes('technical')) return 'Technical Interview';
+    if (lower.includes('behavioral')) return 'Behavioral Interview';
+    if (lower.includes('resume')) return 'Resume-Based Interview';
+    if (lower.includes('hr')) return 'HR Interview';
+    return `${type} Interview`;
+  };
+
+  const interviewTitle = getInterviewTitle(interview.interviewType || '');
+  const interviewSubtitle = interview.company
+    ? `${interview.role} · ${interview.company}`
+    : interview.role;
+
+  const totalQuestions =
+    voice.progress?.totalQuestions ?? session.progress?.totalQuestions ?? interview.questions?.length ?? 1;
+  const questionsAsked =
+    voice.progress?.questionsAsked ??
+    Math.max(0, (session.progress?.currentQuestionIndex ?? 0) + (isSessionActive ? 1 : 0));
+  const progressPercent =
+    totalQuestions > 0 ? Math.min(100, Math.max(0, (questionsAsked / totalQuestions) * 100)) : 0;
 
   return (
-    <div className={`flex flex-col lg:flex-row h-full ${isFocused ? 'bg-white' : ''}`}>
-      
-      {/* Exit Confirmation Modal */}
+    <div className={`flex flex-col lg:flex-row h-full ${isSessionActive ? 'bg-slate-50/40' : ''}`}>
+      {/* Exit / End Confirmation Modal */}
       {showExitConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-xl p-5 sm:p-6 max-w-sm w-full shadow-xl">
-            <h3 className="text-lg font-bold text-slate-900 mb-1.5">Leave interview?</h3>
-            <p className="text-sm text-slate-600 mb-6">Your current interview progress may be lost. Are you sure you want to exit?</p>
+          <div className="bg-white rounded-2xl p-5 sm:p-6 max-w-sm w-full shadow-xl border border-slate-200">
+            <h3 className="text-lg font-bold text-slate-900 mb-1.5">End interview?</h3>
+            <p className="text-sm text-slate-600 mb-6">
+              We will save your completed responses and generate your evaluation report.
+            </p>
             <div className="flex flex-col gap-2.5">
-              <button 
+              <button
+                type="button"
                 onClick={() => setShowExitConfirm(false)}
-                className="w-full py-2 px-4 bg-blue-600 text-white text-sm font-semibold rounded-lg hover:bg-blue-700 transition-colors"
+                className="w-full py-2.5 px-4 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 transition-colors cursor-pointer"
               >
                 Continue Interview
               </button>
-              <button 
-                onClick={confirmExit}
-                className="w-full py-2 px-4 bg-slate-100 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-200 transition-colors"
+              <button
+                type="button"
+                onClick={handleEndInterview}
+                className="w-full py-2.5 px-4 bg-rose-50 text-rose-700 border border-rose-200 text-sm font-semibold rounded-xl hover:bg-rose-100 transition-colors cursor-pointer"
               >
-                Exit Interview
+                End &amp; Generate Report
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Left side: Interview Content */}
-      <div className={`flex-1 ${liveEvaluation ? 'lg:w-2/3' : 'w-full'} overflow-y-auto pb-20 px-4 sm:px-6 lg:px-8 py-5 scrollbar-thin scrollbar-thumb-slate-200`}>
-        <div className="max-w-4xl mx-auto h-full flex flex-col">
-          
-          {/* Header Row (Title + Exit Button) */}
-          <div className="flex justify-between items-start mb-5 gap-4">
-            <div>
-              <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">{interviewTitle}</h1>
-              <p className="text-slate-600 mt-0.5 text-sm sm:text-base">{interviewSubtitle}</p>
-            </div>
-            
-            {isFocused && (
-              <button 
-                onClick={handleExit}
-                className="text-slate-500 hover:text-slate-800 hover:bg-slate-100 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors border border-transparent hover:border-slate-200"
-              >
-                Exit Interview
-              </button>
-            )}
-          </div>
-
-          {(session.state === 'STARTED' || session.state === 'ASKING') && currentQuestion && (
-            <div className="mb-5">
-              <div className="flex justify-between items-end mb-1.5">
-                <span className="text-xs sm:text-sm font-bold text-slate-700">Question {currentQNum} of {totalQNum}</span>
-                <SessionTimer startedAt={session.startedAt} isComplete={false} fallbackElapsedSeconds={elapsedSeconds} />
+      {/* Main Column */}
+      <div
+        className={`flex-1 ${
+          liveEvaluation ? 'lg:w-2/3' : 'w-full'
+        } overflow-y-auto pb-20 px-4 sm:px-6 lg:px-8 py-5`}
+      >
+        <div className="max-w-3xl mx-auto flex flex-col space-y-5">
+          {/* Header */}
+          <header className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200/90 rounded-2xl px-4 sm:px-5 py-3.5 shadow-2xs">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 mb-0.5">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-blue-600">
+                  <Sparkles size={12} />
+                  PrepPilot AI
+                </span>
+                {isSessionActive && !isSessionComplete && (
+                  <span
+                    className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full ${
+                      voice.connectionStatus === 'connected'
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : voice.connectionStatus === 'connecting'
+                        ? 'bg-blue-50 text-blue-700'
+                        : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        voice.connectionStatus === 'connected'
+                          ? 'bg-emerald-500'
+                          : voice.connectionStatus === 'connecting'
+                          ? 'bg-blue-500 animate-pulse'
+                          : 'bg-slate-400'
+                      }`}
+                    />
+                    {voice.connectionStatus === 'connected'
+                      ? 'Live'
+                      : voice.connectionStatus === 'connecting'
+                      ? 'Connecting'
+                      : 'Standby'}
+                  </span>
+                )}
               </div>
-              <div className="w-full bg-slate-200 rounded-full h-1.5">
-                <div 
+              <h1 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
+                {interviewTitle}
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 truncate">{interviewSubtitle}</p>
+            </div>
+
+            {isSessionActive && !isSessionComplete && (
+              <div className="flex items-center gap-2.5">
+                <SessionTimer
+                  startedAt={session.startedAt}
+                  isComplete={false}
+                  fallbackElapsedSeconds={elapsedSeconds}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowExitConfirm(true)}
+                  className="text-slate-600 hover:text-slate-900 hover:bg-slate-100 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors border border-slate-200 cursor-pointer"
+                >
+                  Exit
+                </button>
+              </div>
+            )}
+          </header>
+
+          {/* Progress Bar */}
+          {isSessionActive && !isSessionComplete && (
+            <div className="bg-white border border-slate-200/90 rounded-xl px-4 py-3 shadow-2xs">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600 mb-2">
+                <span>
+                  {questionsAsked > 0
+                    ? `Question ${Math.min(questionsAsked, totalQuestions)} of ${totalQuestions}`
+                    : 'Introduction & Readiness'}
+                </span>
+                <span>{Math.round(progressPercent)}% Complete</span>
+              </div>
+              <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                <div
                   className="bg-blue-600 h-1.5 rounded-full transition-all duration-500"
                   style={{ width: `${progressPercent}%` }}
                   role="progressbar"
-                  aria-valuenow={currentQNum}
-                  aria-valuemin={1}
-                  aria-valuemax={totalQNum}
+                  aria-valuenow={questionsAsked}
+                  aria-valuemin={0}
+                  aria-valuemax={totalQuestions}
                   aria-label="Interview Progress"
-                ></div>
+                />
               </div>
             </div>
           )}
 
-      <div className={`mt-1 ${isFocused ? '' : 'bg-white rounded-xl p-5 sm:p-6 shadow-sm border border-slate-200'}`}>
-        
-        {session.state === 'CREATED' && (
-          <div className="text-center py-8 sm:py-10">
-            <h2 className="text-xl sm:text-2xl font-bold text-slate-900 mb-3">Ready to start?</h2>
-            <button 
-              onClick={handleStart}
-              disabled={loading}
-              className="px-6 py-2.5 bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 text-xs sm:text-sm shadow-xs transition-colors"
-            >
-              {loading ? <Loader2 className="animate-spin inline mr-1.5" size={15} /> : 'Start Interview'}
-            </button>
-          </div>
-        )}
+          {/* CREATED State: Pre-Interview Start Card */}
+          {session.state === 'CREATED' && !isSessionComplete && (
+            <div className="bg-white rounded-2xl p-6 sm:p-8 shadow-xs border border-slate-200">
+              <div className="max-w-lg mx-auto space-y-6">
+                <div className="text-center space-y-2.5">
+                  <div className="w-12 h-12 bg-blue-50 rounded-xl flex items-center justify-center mx-auto border border-blue-100 text-blue-600 shadow-2xs">
+                    <Play size={20} className="ml-0.5" />
+                  </div>
+                  <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                    Your next opportunity starts here.
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-md mx-auto">
+                    Every great interview begins with preparation. Take a deep breath, trust what you know, and give it your best.
+                  </p>
+                </div>
 
-        {session.state === 'COMPLETED' && reportPending && (
-          <div className="text-center py-8 sm:py-10">
-            <CheckCircle2 className="w-12 h-12 text-emerald-500 mx-auto mb-3" />
-            <h2 className="text-xl sm:text-2xl font-bold text-slate-900 mb-2">Interview Completed Successfully!</h2>
-            <p className="text-xs sm:text-sm text-slate-600 mb-5 max-w-md mx-auto">Your answers have been safely saved. However, AI report generation encountered an issue.</p>
-            <div className="flex justify-center gap-3 mt-4">
-              <button 
-                onClick={() => {
-                  navigate(`/report/${session.id}`);
-                }}
-                className="px-5 py-2.5 bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 text-xs sm:text-sm shadow-xs transition-colors"
+                <div className="bg-slate-50/80 border border-slate-200/80 rounded-xl p-3.5 sm:p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
+                  {interview.role && (
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <Briefcase size={15} className="text-blue-600 mt-0.5 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-medium text-slate-500">Role</p>
+                        <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate" title={interview.role}>
+                          {interview.role}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {interview.company && (
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <Building size={15} className="text-indigo-600 mt-0.5 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-medium text-slate-500">Company</p>
+                        <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate" title={interview.company}>
+                          {interview.company}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {typeof interview.interviewType === 'string' && interview.interviewType.trim().length > 0 && (
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <Layers size={15} className="text-blue-600 mt-0.5 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-medium text-slate-500">Interview Type</p>
+                        <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
+                          {interview.interviewType.trim()}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {typeof interview.duration === 'number' && Number.isFinite(interview.duration) && interview.duration > 0 && (
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <Clock size={15} className="text-indigo-600 mt-0.5 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-medium text-slate-500">Estimated Duration</p>
+                        <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
+                          {interview.duration} minutes
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-2.5 px-1 text-left">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Quick Preparation Checklist
+                  </p>
+                  <ul className="space-y-2.5">
+                    <li className="flex items-center gap-2.5 text-xs sm:text-sm text-slate-600">
+                      <span className="w-6 h-6 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                        <Volume2 size={14} />
+                      </span>
+                      <span>Find a quiet and comfortable place.</span>
+                    </li>
+                    <li className="flex items-center gap-2.5 text-xs sm:text-sm text-slate-600">
+                      <span className="w-6 h-6 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                        <Mic size={14} />
+                      </span>
+                      <span>Make sure your microphone and internet connection are ready.</span>
+                    </li>
+                    <li className="flex items-center gap-2.5 text-xs sm:text-sm text-slate-600">
+                      <span className="w-6 h-6 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                        <CheckCircle2 size={14} />
+                      </span>
+                      <span>Speak naturally—your AI interviewer listens and responds in real time.</span>
+                    </li>
+                  </ul>
+                </div>
+
+                <div className="pt-1 text-center">
+                  <button
+                    type="button"
+                    onClick={handleStart}
+                    disabled={loading || isStarting}
+                    aria-busy={loading || isStarting}
+                    className="inline-flex items-center justify-center px-7 py-2.5 bg-blue-600 text-white font-semibold rounded-xl hover:bg-blue-700 text-sm shadow-xs w-full sm:w-auto transition-all disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+                  >
+                    {loading || isStarting ? (
+                      <>
+                        <Loader2 className="animate-spin inline mr-1.5" size={16} />
+                        Starting...
+                      </>
+                    ) : (
+                      <>
+                        <Play size={15} className="mr-1.5" />
+                        Start My Interview
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* COMPLETED State */}
+          {isSessionComplete && effectiveReportPending && (
+            <div className="bg-white rounded-2xl p-8 text-center border border-slate-200 shadow-xs">
+              <CheckCircle2 className="w-12 h-12 text-emerald-500 mx-auto mb-3" />
+              <h2 className="text-xl sm:text-2xl font-bold text-slate-900 mb-2">
+                Interview Completed Successfully!
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 mb-5 max-w-md mx-auto">
+                Your answers have been safely saved. However, AI report generation encountered an issue.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate(`/report/${session.id}`)}
+                className="px-5 py-2.5 bg-blue-600 text-white font-semibold rounded-xl hover:bg-blue-700 text-xs sm:text-sm shadow-xs transition-colors cursor-pointer"
               >
                 Retry Generate Report
               </button>
             </div>
-          </div>
-        )}
+          )}
 
-        {session.state === 'COMPLETED' && !reportPending && (
-          <div className="text-center py-8 sm:py-10">
-            <CheckCircle2 className="w-12 h-12 text-emerald-500 mx-auto mb-3" />
-            <h2 className="text-xl sm:text-2xl font-bold text-slate-900 mb-2">Interview Completed!</h2>
-            <p className="text-xs sm:text-sm text-slate-600 mb-4">Generating your detailed report...</p>
-            <div className="flex justify-center items-center gap-2 mb-6">
-              <Loader2 className="animate-spin text-blue-600" size={18} />
-              <span className="text-xs sm:text-sm font-medium text-slate-500">Redirecting to results...</span>
-            </div>
-            <button 
-              onClick={() => navigate(`/report/${session.id}`)}
-              className="px-5 py-2.5 bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 text-xs sm:text-sm shadow-xs transition-colors"
-            >
-              View Report Now
-            </button>
-          </div>
-        )}
-
-        {(session.state === 'STARTED' || session.state === 'ASKING') && currentQuestion && (
-          <div className="space-y-4 sm:space-y-5">
-            <div className="flex bg-slate-100 rounded-lg p-0.5 mb-3 w-full sm:w-fit">
-              <button 
-                onClick={() => {
-                  if (isVoiceMode) {
-                    voice.stopVoice();
-                    setIsVoiceMode(false);
-                  }
-                }}
-                className={`flex-1 sm:flex-none sm:px-6 flex items-center justify-center gap-1.5 py-1.5 text-xs sm:text-sm font-semibold rounded-md transition-all ${!isVoiceMode ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
-              >
-                <MessageSquare size={14} /> Text
-              </button>
-              <button 
-                onClick={async () => {
-                  if (!isVoiceMode) {
-                    setIsVoiceMode(true);
-                    await voice.startVoice();
-                  }
-                }}
-                className={`flex-1 sm:flex-none sm:px-6 flex items-center justify-center gap-1.5 py-1.5 text-xs sm:text-sm font-semibold rounded-md transition-all ${isVoiceMode ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
-              >
-                <Mic size={14} /> Voice
-              </button>
-            </div>
-
-            <div className="p-4 sm:p-5 bg-blue-50 border border-blue-100 rounded-xl">
-              <h3 className="text-base sm:text-lg font-medium text-slate-800 leading-snug">{currentQuestion.question}</h3>
-            </div>
-
-            {isVoiceMode ? (
-              <div className="space-y-5">
-                <VoiceVisualizer 
-                  isSpeaking={voice.isSpeaking} 
-                  isListening={voice.interviewState === 'LISTENING'} 
-                />
-                <LiveTranscript 
-                  transcript={voice.transcript || currentAnswer} 
-                  isListening={voice.interviewState === 'LISTENING' || voice.interviewState === 'PAUSED'} 
-                  statusText={getVoiceStatusText()}
-                />
-                <VoiceControls 
-                  isVoiceMode={isVoiceMode}
-                  isSpeaking={voice.isSpeaking}
-                  connectionStatus={voice.connectionStatus}
-                  interviewState={voice.interviewState}
-                  isMuted={voice.isMuted}
-                  onStartVoice={voice.startVoice}
-                  onStopVoice={() => { voice.stopVoice(); setIsVoiceMode(false); }}
-                  onStartAnswer={voice.startAnswer}
-                  onFinishAnswer={voice.finishAnswer}
-                  onRestartAnswer={voice.restartAnswer}
-                  onNextQuestion={async () => {
-                    const isLast = session.progress.currentQuestionIndex === session.progress.totalQuestions - 1;
-                    if (isLast) voice.setInterviewState('GENERATING_REPORT');
-                    else voice.setInterviewState('NEXT_QUESTION');
-                    
-                    await nextQuestion();
-                    
-                    if (!isLast) await voice.nextQuestion();
-                  }}
-                  onToggleMute={voice.toggleMute}
-                  onReplayQuestion={() => voice.replayQuestion(currentQuestion.question)}
-                  isLastQuestion={session.progress.currentQuestionIndex === session.progress.totalQuestions - 1}
-                />
-
-                {voice.connectionStatus === 'error' && (
-                  <div className="mt-4 flex flex-col sm:flex-row items-center justify-between gap-3 bg-rose-50 p-4 rounded-xl border border-rose-100">
-                    <div className="flex flex-col gap-0.5">
-                      <p className="text-rose-800 font-semibold text-xs sm:text-sm">
-                        {voice.micPermissionDenied ? 'Microphone Permission Denied' : 'Voice Unavailable'}
-                      </p>
-                      <p className="text-rose-600 text-xs leading-relaxed">
-                        {voice.voiceError || 'Could not connect to microphone. You can continue typing your response or check permissions.'}
-                      </p>
-                    </div>
-                    <div className="flex gap-2 shrink-0">
-                      <button 
-                        onClick={() => { voice.stopVoice(); setIsVoiceMode(false); }}
-                        className="px-4 py-1.5 bg-blue-600 text-white rounded-lg text-xs sm:text-sm font-medium hover:bg-blue-700 transition-colors shadow-sm"
-                      >
-                        Continue with Text
-                      </button>
-                      <button 
-                        onClick={() => voice.startVoice()}
-                        className="px-4 py-1.5 bg-white text-slate-700 border border-slate-200 rounded-lg text-xs sm:text-sm font-medium hover:bg-slate-50 transition-colors"
-                      >
-                        Try Again
-                      </button>
-                    </div>
-                  </div>
-                )}
+          {isSessionComplete && !effectiveReportPending && (
+            <div className="bg-white rounded-2xl p-8 text-center border border-slate-200 shadow-xs">
+              <CheckCircle2 className="w-12 h-12 text-emerald-500 mx-auto mb-3" />
+              <h2 className="text-xl sm:text-2xl font-bold text-slate-900 mb-2">
+                Interview Completed!
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 mb-4">
+                Generating your detailed report...
+              </p>
+              <div className="flex justify-center items-center gap-2 mb-6">
+                <Loader2 className="animate-spin text-blue-600" size={18} />
+                <span className="text-xs sm:text-sm font-medium text-slate-500">
+                  Redirecting to results...
+                </span>
               </div>
-            ) : (
+              <button
+                type="button"
+                onClick={() => navigate(`/report/${session.id}`)}
+                className="px-5 py-2.5 bg-blue-600 text-white font-semibold rounded-xl hover:bg-blue-700 text-xs sm:text-sm shadow-xs transition-colors cursor-pointer"
+              >
+                View Report Now
+              </button>
+            </div>
+          )}
 
-            <div className="space-y-3">
-              <textarea
-                value={currentAnswer}
-                onChange={e => setCurrentAnswer(e.target.value)}
-                placeholder="Type your answer here..."
-                rows={5}
-                className="w-full p-3 text-sm border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none resize-none"
+          {/* ACTIVE VOICE-FIRST CONVERSATION */}
+          {isSessionActive && !isSessionComplete && (
+            <div className="space-y-4">
+              <AiInterviewerStage
+                audioState={voice.audioState}
+                conversationalPhase={voice.conversationalPhase}
+                isSpeaking={voice.isSpeaking}
+                isListening={voice.isListening}
+                isMuted={voice.isMuted}
+                aiText={voice.currentAiText}
+                currentQuestion={voice.currentQuestion}
+                ttsAvailable={true}
               />
-              
-              <div className="flex justify-end gap-2.5">
-                {session.settings.allowSkip && (
-                  <button 
-                    onClick={handleSkip}
-                    disabled={loading}
-                    className="px-4 py-2 flex items-center gap-1.5 text-slate-600 text-xs sm:text-sm font-medium hover:bg-slate-100 rounded-lg transition-colors"
-                  >
-                    <SkipForward size={15} /> Skip
-                  </button>
-                )}
-                
-                <button 
-                  onClick={() => handleSubmit(undefined, true)}
-                  disabled={loading || !currentAnswer.trim()}
-                  className="px-5 py-2 bg-emerald-500 text-white text-xs sm:text-sm font-semibold rounded-lg hover:bg-emerald-600 disabled:opacity-50 transition-colors"
-                >
-                  {loading ? 'Saving...' : (session.progress.currentQuestionIndex === session.progress.totalQuestions - 1 ? 'Finish Interview' : 'Submit Answer')}
-                </button>
-              </div>
-            </div>
-            )}
-          </div>
-        )}
 
-      </div>
+              <VoiceInterviewControls
+                audioState={voice.audioState}
+                connectionStatus={voice.connectionStatus}
+                isSpeaking={voice.isSpeaking}
+                isMuted={voice.isMuted}
+                isPaused={voice.conversationalPhase === 'PAUSED' || voice.audioState === 'PAUSED'}
+                showTranscript={showTranscript}
+                showTextFallback={showTextFallback}
+                onToggleMute={voice.toggleMute}
+                onRepeatQuestion={() => void voice.repeatCurrentPrompt()}
+                onInterruptAi={voice.interruptAiSpeech}
+                onTogglePause={() => void handleTogglePause()}
+                onEndInterview={() => setShowExitConfirm(true)}
+                onToggleTranscript={() => setShowTranscript((prev) => !prev)}
+                onToggleTextFallback={() => setShowTextFallback((prev) => !prev)}
+                onRetryConnection={() => void voice.startVoice()}
+              />
+
+              {voice.errorDetails && (
+                <VoiceErrorPanel
+                  errorDetails={voice.errorDetails}
+                  isRequesting={voice.permissionState === 'REQUESTING_PERMISSION'}
+                  connectionStatus={voice.connectionStatus}
+                  onRetry={() => void voice.startVoice()}
+                  onContinueWithText={() => {
+                    voice.stopVoice();
+                    setShowTextFallback(true);
+                  }}
+                />
+              )}
+
+              {showTranscript && (
+                <LiveTranscript
+                  transcript={voice.transcript}
+                  isListening={voice.isListening}
+                  statusText={
+                    voice.audioState === 'PROCESSING'
+                      ? 'Processing your response...'
+                      : voice.isListening
+                      ? 'Speak naturally — your answer will be submitted automatically when you finish.'
+                      : undefined
+                  }
+                />
+              )}
+
+              {showTextFallback && (
+                <form
+                  onSubmit={handleFallbackSubmit}
+                  className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="text-fallback-input" className="text-xs font-semibold text-slate-600">
+                      Text Fallback Response
+                    </label>
+                    <span className="text-[11px] text-slate-400">
+                      Uses the same AI interviewer state
+                    </span>
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      id="text-fallback-input"
+                      type="text"
+                      value={fallbackInput}
+                      onChange={(e) => setFallbackInput(e.target.value)}
+                      placeholder="Type your response if you cannot use voice..."
+                      className="flex-1 px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!fallbackInput.trim() || voice.audioState === 'PROCESSING'}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Send size={15} />
+                      <span>Send</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
       {/* Right side: Analytics Panel */}
       {liveEvaluation && (
         <div className="w-full lg:w-1/3 h-full border-t lg:border-t-0 border-slate-200 bg-slate-50">
-          <InterviewAnalyticsPanel 
+          <InterviewAnalyticsPanel
             evaluation={liveEvaluation}
             decision={decision}
             difficulty={difficulty}
@@ -478,11 +618,10 @@ const InterviewRuntime: React.FC = () => {
             speechTimeline={speechTimeline}
             isLoading={loadingAnalytics || (loading && !liveEvaluation)}
             error={analyticsError}
-            hasStarted={session.state === 'STARTED' || session.state === 'ASKING'}
+            hasStarted={isSessionActive}
           />
         </div>
       )}
-
     </div>
   );
 };

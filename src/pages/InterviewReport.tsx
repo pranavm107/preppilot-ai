@@ -17,7 +17,7 @@ import { FileText, Loader2, ArrowLeft, Download } from 'lucide-react';
 const InterviewReportPage: React.FC = () => {
   const { sessionId } = useParams<{ sessionId: string }>();
   const navigate = useNavigate();
-  const { report, loading, error } = useInterviewReport(sessionId);
+  const { report, loading, retrying, error, retryReport } = useInterviewReport(sessionId);
 
   if (loading) {
     return (
@@ -36,13 +36,22 @@ const InterviewReportPage: React.FC = () => {
         <h2 className="text-2xl font-bold text-slate-800 mb-4">Your interview was completed successfully.</h2>
         <p className="text-lg text-slate-600 mb-2">Detailed AI feedback is currently unavailable.</p>
         {error && <p className="text-sm text-rose-500 mb-8 max-w-md">{error}</p>}
-        <p className="text-slate-500 mb-8">You can still view your interview history.</p>
-        <button 
-          onClick={() => navigate('/history')} 
-          className="px-6 py-3 bg-blue-600 text-white rounded-xl hover:bg-blue-700 font-semibold transition-colors shadow-sm"
-        >
-          Back to History
-        </button>
+        <p className="text-slate-500 mb-8">You can retry generating your report or view your interview history.</p>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <button
+            onClick={() => void retryReport()}
+            disabled={retrying}
+            className="px-6 py-3 bg-blue-600 text-white rounded-xl hover:bg-blue-700 font-semibold transition-colors shadow-sm disabled:opacity-60 cursor-pointer"
+          >
+            {retrying ? 'Retrying...' : 'Retry Report Generation'}
+          </button>
+          <button
+            onClick={() => navigate('/history')}
+            className="px-6 py-3 bg-slate-100 text-slate-700 rounded-xl hover:bg-slate-200 font-semibold transition-colors cursor-pointer"
+          >
+            Back to History
+          </button>
+        </div>
       </div>
     );
   }

@@ -39,6 +39,7 @@ export interface InterviewSettings {
   targetCompany: string;
   candidateExperienceLevel: "Student" | "Junior" | "Mid" | "Senior" | "Lead";
   interviewType?: "Technical" | "HR" | "Behavioral" | "Mixed" | "MCQ";
+  difficulty?: "EASY" | "MEDIUM" | "HARD";
   atsScore?: number; // Optional
 }
 

@@ -315,4 +315,386 @@ describe('SuggestedInterview', () => {
       })
     );
   });
+
+  it('opens dedicated Career Profile form on Complete Profile (never /profile), saves, and generates recommendation', async () => {
+    let profileSaved = false;
+    (globalThis.fetch as any).mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/career/profile') && (!init?.method || init.method === 'GET')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: {
+              profile: {
+                targetRole: '',
+                technicalSkills: ['React', 'TypeScript'],
+                experienceLevel: 'Mid',
+                preferredInterviewType: 'Technical',
+                selectedResumeId: 'res-existing',
+              },
+              resumes: [
+                {
+                  id: 'res-existing',
+                  fileName: 'Pranav_Resume.pdf',
+                  skills: ['React', 'TypeScript'],
+                  recommendedRoles: ['Frontend Engineer'],
+                  hasAnalysis: true,
+                  isDefault: true,
+                },
+              ],
+              missingFields: ['targetRole'],
+              isComplete: false,
+            },
+          }),
+        };
+      }
+      if (url.includes('/api/career/profile') && init?.method === 'PUT') {
+        profileSaved = true;
+        return { ok: true, status: 200, json: async () => ({ success: true }) };
+      }
+      if (url.includes('/api/interviews/suggest')) {
+        if (!profileSaved) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              status: 'incomplete_profile',
+              missingFields: ['targetRole'],
+              message: 'We need a target role to personalize your interview.',
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            status: 'ready',
+            data: {
+              suggestion: {
+                targetRole: 'Staff Frontend Engineer',
+                targetCompany: 'Stripe',
+                interviewType: 'Technical',
+                difficulty: 'MEDIUM',
+                experienceLevel: 'Senior',
+                questionCount: 6,
+                durationMinutes: 30,
+                resumeId: 'res-existing',
+                focusAreas: ['React', 'TypeScript'],
+                recommendationReason: 'Tailored for your Staff Frontend Engineer role.',
+                recommendationSource: 'career_goal',
+                generatedAt: new Date().toISOString(),
+                personalizationLevel: 'High',
+                personalizationFactors: ['Target role', 'Technical skills', 'Resume context', 'Career goals'],
+              },
+            },
+          }),
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    });
+
+    renderComponent();
+
+    const completeBtn = await screen.findByRole('button', { name: /Complete Profile/i });
+    fireEvent.click(completeBtn);
+
+    expect(mockNavigate).not.toHaveBeenCalledWith('/profile');
+    expect(await screen.findByLabelText(/Career Profile Form/i)).toBeInTheDocument();
+
+    // Existing skills from resume/profile should be pre-filled
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Technical Skills/i)).toHaveValue('React, TypeScript');
+    });
+
+    fireEvent.change(screen.getByLabelText(/Target Job Role/i), {
+      target: { value: 'Staff Frontend Engineer' },
+    });
+    fireEvent.change(screen.getByLabelText(/Target Company/i), {
+      target: { value: 'Stripe' },
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save & Generate Recommendation/i }));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Staff Frontend Engineer')).toBeInTheDocument();
+      expect(screen.getByText('High Personalization')).toBeInTheDocument();
+      expect(screen.getByText('Start Recommended Interview')).toBeInTheDocument();
+    });
+  });
+
+  it('allows reviewing and editing recommendation configuration before starting interview', async () => {
+    (globalThis.fetch as any).mockImplementation(async (url: string) => {
+      if (url.includes('/api/interviews/generate')) {
+        return { ok: true, status: 200, json: async () => ({ id: 'int-edited' }) };
+      }
+      if (url.includes('/api/interview-sessions')) {
+        return { ok: true, status: 200, json: async () => ({ id: 'sess-edited' }) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          status: 'ready',
+          data: {
+            suggestion: {
+              targetRole: 'SWE',
+              targetCompany: 'Tech Industry',
+              interviewType: 'Technical',
+              difficulty: 'MEDIUM',
+              experienceLevel: 'Mid',
+              questionCount: 5,
+              durationMinutes: 30,
+              generatedAt: new Date().toISOString(),
+              focusAreas: ['Algorithms'],
+              recommendationReason: 'Tailored for your SWE role.',
+              recommendationSource: 'career_goal',
+              personalizationLevel: 'Medium',
+              personalizationFactors: ['Target role', 'Technical skills'],
+            },
+          },
+        }),
+      };
+    });
+
+    renderComponent();
+
+    const editBtn = await screen.findByRole('button', { name: /Edit Configuration/i });
+    fireEvent.click(editBtn);
+
+    fireEvent.change(screen.getByLabelText(/Target Role/i), {
+      target: { value: 'Senior Platform Engineer' },
+    });
+    fireEvent.change(screen.getByLabelText(/Difficulty/i), {
+      target: { value: 'HARD' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Apply Changes/i }));
+
+    expect(screen.getByText('Senior Platform Engineer')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Start Recommended Interview/i }));
+
+    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenCalledWith('/session/sess-edited');
+    });
+
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      expect.stringContaining('/api/interviews/generate'),
+      expect.objectContaining({
+        method: 'POST',
+        body: expect.stringContaining('"targetRole":"Senior Platform Engineer"'),
+      })
+    );
+  });
+
+  it('clears Missing required context warning when Target Job Role is valid and disambiguates duplicate resume filenames', async () => {
+    (globalThis.fetch as any).mockImplementation(async (url: string) => {
+      if (url.includes('/api/career/profile')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: {
+              profile: {
+                targetRole: 'AI/ML Engineer',
+                technicalSkills: ['Python'],
+                experienceLevel: 'Mid',
+                preferredInterviewType: 'Technical',
+                selectedResumeId: 'r1',
+              },
+              resumes: [
+                {
+                  id: 'r1',
+                  fileName: 'Resume.pdf',
+                  skills: ['Python'],
+                  recommendedRoles: ['AI/ML Engineer'],
+                  hasAnalysis: true,
+                  isDefault: true,
+                  uploadedAt: '2026-10-01T10:00:00.000Z',
+                },
+                {
+                  id: 'r2',
+                  fileName: 'Resume.pdf',
+                  skills: [],
+                  recommendedRoles: [],
+                  hasAnalysis: false,
+                  isDefault: false,
+                  uploadedAt: '2026-10-05T10:00:00.000Z',
+                },
+              ],
+              missingFields: [],
+              isComplete: true,
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          status: 'incomplete_profile',
+          missingFields: ['targetRole'],
+          message: 'We need a target role.',
+        }),
+      };
+    });
+
+    renderComponent();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Complete Profile/i }));
+    await screen.findByLabelText(/Career Profile Form/i);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Target Job Role/i)).toHaveValue('AI/ML Engineer');
+    });
+
+    // Warning must be cleared when Target Job Role is populated
+    expect(screen.queryByText(/Missing required context/i)).not.toBeInTheDocument();
+
+    // Duplicate filenames should be disambiguated with Default / Analyzed / Not Analyzed tags
+    const options = screen.getAllByRole('option').map(o => o.textContent);
+    expect(options.some(t => t?.includes('Default, Analyzed'))).toBe(true);
+    expect(options.some(t => t?.includes('Not Analyzed'))).toBe(true);
+
+    // Clearing Target Job Role should show the warning again, and typing restores it
+    fireEvent.change(screen.getByLabelText(/Target Job Role/i), { target: { value: '' } });
+    // Even if missingFields was [], clearing doesn't crash; if missingFields had targetRole it shows
+    fireEvent.change(screen.getByLabelText(/Target Job Role/i), { target: { value: 'AI/ML Engineer' } });
+    expect(screen.queryByText(/Missing required context/i)).not.toBeInTheDocument();
+  });
+
+  it('displays storage error on STORAGE_UNREACHABLE, clears it only after successful retry, and still allows profile-only recommendation', async () => {
+    let retryAttempt = 0;
+    let profileSaved = false;
+
+    (globalThis.fetch as any).mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/career/profile') && (!init?.method || init.method === 'GET')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: {
+              profile: {
+                targetRole: 'AI/ML Engineer',
+                technicalSkills: ['Python'],
+                experienceLevel: 'Mid',
+                preferredInterviewType: 'Technical',
+                selectedResumeId: 'r-failed',
+              },
+              resumes: [
+                {
+                  id: 'r-failed',
+                  fileName: 'Pranav_CV.pdf',
+                  skills: [],
+                  recommendedRoles: [],
+                  hasAnalysis: false,
+                  analysisStatus: retryAttempt >= 2 ? 'ANALYZED' : 'FAILED',
+                  analysisError: retryAttempt >= 2 ? undefined : 'Failed to download PDF from storage',
+                  isDefault: true,
+                },
+              ],
+              missingFields: [],
+              isComplete: true,
+            },
+          }),
+        };
+      }
+      if (url.includes('/api/resumes/r-failed/reanalyze')) {
+        retryAttempt++;
+        if (retryAttempt === 1) {
+          return {
+            ok: false,
+            status: 500,
+            json: async () => ({
+              success: false,
+              code: 'STORAGE_UNREACHABLE',
+              message: 'Resume storage is unreachable (DNS or network failure).',
+            }),
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({ success: true, aiSuccess: true }) };
+      }
+      if (url.includes('/api/career/profile') && init?.method === 'PUT') {
+        profileSaved = true;
+        return { ok: true, status: 200, json: async () => ({ success: true }) };
+      }
+      if (url.includes('/api/interviews/suggest')) {
+        if (!profileSaved) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              status: 'incomplete_profile',
+              missingFields: ['targetRole'],
+              message: 'Need target role.',
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            status: 'ready',
+            data: {
+              suggestion: {
+                targetRole: 'AI/ML Engineer',
+                targetCompany: 'Tech Industry',
+                interviewType: 'Technical',
+                difficulty: 'MEDIUM',
+                experienceLevel: 'Mid',
+                questionCount: 5,
+                durationMinutes: 30,
+                focusAreas: ['Python'],
+                recommendationReason: 'Tailored for AI/ML Engineer.',
+                recommendationSource: 'career_goal',
+                generatedAt: new Date().toISOString(),
+                personalizationLevel: 'Medium',
+                personalizationFactors: ['Target role', 'Technical skills'],
+                resumeAnalysisWarning: 'Your selected resume does not have completed extracted text/analysis yet.',
+              },
+            },
+          }),
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    });
+
+    renderComponent();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Complete Profile/i }));
+    await screen.findByLabelText(/Career Profile Form/i);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Retry Analysis/i })).toBeInTheDocument();
+    });
+
+    // First retry fails with STORAGE_UNREACHABLE -> Storage Connectivity Issue banner appears
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Retry Analysis/i }));
+    });
+    expect(await screen.findByText(/Storage Connectivity Issue:/i)).toBeInTheDocument();
+
+    // Second retry succeeds -> Storage Connectivity Issue banner clears
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Retry Analysis/i }));
+    });
+    await waitFor(() => {
+      expect(screen.queryByText(/Storage Connectivity Issue:/i)).not.toBeInTheDocument();
+    });
+
+    // Saving generates profile-only recommendation with warning if unanalyzed
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save & Generate Recommendation/i }));
+    });
+    expect(await screen.findByText('AI/ML Engineer')).toBeInTheDocument();
+  });
 });

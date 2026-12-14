@@ -1,17 +1,70 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import type { SuggestedInterview } from '../../types/recommendation';
-import { Sparkles, Briefcase, Clock, Target, HelpCircle, BookOpen } from 'lucide-react';
+import { Sparkles, Briefcase, Clock, Target, HelpCircle, BookOpen, Pencil, Check, X, SlidersHorizontal } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 interface SuggestedInterviewCardProps {
   recommendation: SuggestedInterview;
   onStart: () => void;
   onCustomize?: () => void;
+  onUpdateRecommendation?: (updated: SuggestedInterview) => void;
+  onEditProfile?: () => void;
   loading?: boolean;
 }
 
-const SuggestedInterviewCard: React.FC<SuggestedInterviewCardProps> = ({ recommendation, onStart, onCustomize, loading }) => {
+const SuggestedInterviewCard: React.FC<SuggestedInterviewCardProps> = ({
+  recommendation,
+  onStart,
+  onCustomize,
+  onUpdateRecommendation,
+  onEditProfile,
+  loading,
+}) => {
   const navigate = useNavigate();
+  const [isEditing, setIsEditing] = useState(false);
+  const [draftRole, setDraftRole] = useState(recommendation.targetRole);
+  const [draftCompany, setDraftCompany] = useState(recommendation.targetCompany || '');
+  const [draftType, setDraftType] = useState<SuggestedInterview['interviewType']>(recommendation.interviewType);
+  const [draftDifficulty, setDraftDifficulty] = useState<SuggestedInterview['difficulty']>(recommendation.difficulty);
+  const [draftExperience, setDraftExperience] = useState<SuggestedInterview['experienceLevel']>(recommendation.experienceLevel);
+  const [draftQuestions, setDraftQuestions] = useState(recommendation.questionCount);
+  const [draftDuration, setDraftDuration] = useState(recommendation.durationMinutes);
+  const [draftTopics, setDraftTopics] = useState((recommendation.focusAreas ?? []).join(', '));
+
+  useEffect(() => {
+    setDraftRole(recommendation.targetRole);
+    setDraftCompany(recommendation.targetCompany || '');
+    setDraftType(recommendation.interviewType);
+    setDraftDifficulty(recommendation.difficulty);
+    setDraftExperience(recommendation.experienceLevel);
+    setDraftQuestions(recommendation.questionCount);
+    setDraftDuration(recommendation.durationMinutes);
+    setDraftTopics((recommendation.focusAreas ?? []).join(', '));
+  }, [recommendation]);
+
+  const handleSaveEdits = () => {
+    const trimmedRole = draftRole.trim() || recommendation.targetRole;
+    const topics = draftTopics
+      .split(',')
+      .map(t => t.trim())
+      .filter(Boolean)
+      .slice(0, 3);
+
+    const updated: SuggestedInterview = {
+      ...recommendation,
+      targetRole: trimmedRole,
+      targetCompany: draftCompany.trim() || null,
+      interviewType: draftType,
+      difficulty: draftDifficulty,
+      experienceLevel: draftExperience,
+      questionCount: Math.min(10, Math.max(3, Number(draftQuestions) || 5)),
+      durationMinutes: Math.min(60, Math.max(15, Number(draftDuration) || 30)),
+      focusAreas: topics,
+    };
+
+    onUpdateRecommendation?.(updated);
+    setIsEditing(false);
+  };
 
   const difficultyMap: Record<string, string> = {
     EASY: 'Easy',
@@ -24,6 +77,14 @@ const SuggestedInterviewCard: React.FC<SuggestedInterviewCardProps> = ({ recomme
   const preparationFocus = recommendation.preparationFocus ?? [];
   const reason = recommendation.recommendationReason ?? "Recommended based on your profile and interview activity.";
 
+  const hasPerformanceHistory = recommendation.personalizationFactors?.includes('Past interview performance');
+  const hasResumeContext = recommendation.personalizationFactors?.includes('Resume context');
+  const headerSubtitle = hasPerformanceHistory
+    ? 'Based on your profile and recent performance'
+    : hasResumeContext
+      ? 'Tailored from your career profile and resume'
+      : 'Tailored from your career profile and goals';
+
   return (
     <div className="w-full bg-white rounded-xl shadow-xs border border-slate-200/90 overflow-hidden flex flex-col h-full">
       {/* Header */}
@@ -31,17 +92,160 @@ const SuggestedInterviewCard: React.FC<SuggestedInterviewCardProps> = ({ recomme
         <div className="absolute top-0 right-0 p-4 opacity-10">
           <Sparkles size={80} />
         </div>
-        <div className="relative z-10 flex flex-col gap-1.5">
-          <div className="flex items-center gap-1.5 text-blue-100 font-medium tracking-wide text-xs uppercase">
-            <Sparkles size={14} />
-            AI Recommended Interview
+        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-1.5 text-blue-100 font-medium tracking-wide text-xs uppercase">
+              <Sparkles size={14} />
+              AI Recommended Interview
+            </div>
+            <h2 className="text-lg sm:text-xl font-bold">{headerSubtitle}</h2>
           </div>
-          <h2 className="text-lg sm:text-xl font-bold">Based on your profile and recent performance</h2>
+
+          <div className="flex items-center gap-2">
+            {recommendation.personalizationLevel && (
+              <span
+                className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white/15 text-white border border-white/25 backdrop-blur-xs"
+                title={
+                  recommendation.personalizationFactors?.length
+                    ? `Personalized using: ${recommendation.personalizationFactors.join(', ')}`
+                    : undefined
+                }
+              >
+                {recommendation.personalizationLevel} Personalization
+              </span>
+            )}
+            {onEditProfile && (
+              <button
+                type="button"
+                onClick={onEditProfile}
+                disabled={loading}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-white/15 hover:bg-white/25 text-white border border-white/20 transition-colors cursor-pointer"
+              >
+                <SlidersHorizontal size={12} />
+                Edit Career Profile
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
       {/* Content */}
       <div className="p-4 sm:p-5 flex flex-col flex-grow">
+        {isEditing ? (
+          <div className="mb-4 p-4 rounded-xl border border-blue-200 bg-blue-50/40 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                Review & Edit Configuration
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setIsEditing(false)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-200/60 rounded-md"
+                >
+                  <X size={12} /> Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveEdits}
+                  className="inline-flex items-center gap-1 px-3 py-1 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-md"
+                >
+                  <Check size={12} /> Apply Changes
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label htmlFor="edit-target-role" className="block font-semibold text-slate-700 mb-1">Target Role</label>
+                <input
+                  id="edit-target-role"
+                  type="text"
+                  value={draftRole}
+                  onChange={e => setDraftRole(e.target.value)}
+                  className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white"
+                />
+              </div>
+              <div>
+                <label htmlFor="edit-target-company" className="block font-semibold text-slate-700 mb-1">Target Company</label>
+                <input
+                  id="edit-target-company"
+                  type="text"
+                  value={draftCompany}
+                  onChange={e => setDraftCompany(e.target.value)}
+                  className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white"
+                />
+              </div>
+              <div>
+                <label htmlFor="edit-interview-type" className="block font-semibold text-slate-700 mb-1">Interview Type</label>
+                <select
+                  id="edit-interview-type"
+                  value={draftType}
+                  onChange={e => setDraftType(e.target.value as SuggestedInterview['interviewType'])}
+                  className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white"
+                >
+                  <option value="Technical">Technical</option>
+                  <option value="Behavioral">Behavioral</option>
+                  <option value="Mixed">Mixed</option>
+                  <option value="HR">HR</option>
+                  <option value="MCQ">MCQ</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="edit-difficulty" className="block font-semibold text-slate-700 mb-1">Difficulty</label>
+                <select
+                  id="edit-difficulty"
+                  value={draftDifficulty}
+                  onChange={e => setDraftDifficulty(e.target.value as SuggestedInterview['difficulty'])}
+                  className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white"
+                >
+                  <option value="EASY">Easy</option>
+                  <option value="MEDIUM">Medium</option>
+                  <option value="HARD">Hard</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="edit-experience" className="block font-semibold text-slate-700 mb-1">Experience Level</label>
+                <select
+                  id="edit-experience"
+                  value={draftExperience}
+                  onChange={e => setDraftExperience(e.target.value as SuggestedInterview['experienceLevel'])}
+                  className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white"
+                >
+                  <option value="Student">Student</option>
+                  <option value="Junior">Junior</option>
+                  <option value="Mid">Mid</option>
+                  <option value="Senior">Senior</option>
+                  <option value="Lead">Lead</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="edit-questions" className="block font-semibold text-slate-700 mb-1">Questions (3–10)</label>
+                <input
+                  id="edit-questions"
+                  type="number"
+                  min={3}
+                  max={10}
+                  value={draftQuestions}
+                  onChange={e => setDraftQuestions(Number(e.target.value))}
+                  className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="edit-topics" className="block font-semibold text-slate-700 mb-1">Suggested Topics (comma-separated, max 3)</label>
+                <input
+                  id="edit-topics"
+                  type="text"
+                  value={draftTopics}
+                  onChange={e => setDraftTopics(e.target.value)}
+                  placeholder="e.g., System Design, React, Algorithms"
+                  className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white"
+                />
+              </div>
+            </div>
+          </div>
+        ) : null}
+
         {/* Core Metadata Grid */}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-y-3.5 gap-x-4 mb-4 pb-4 border-b border-slate-100">
           <div className="space-y-0.5">
@@ -117,7 +321,18 @@ const SuggestedInterviewCard: React.FC<SuggestedInterviewCardProps> = ({ recomme
           <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
             {reason}
           </p>
+          {recommendation.personalizationFactors && recommendation.personalizationFactors.length > 0 && (
+            <p className="text-[11px] text-slate-500 mt-2">
+              Signals used: {recommendation.personalizationFactors.join(' • ')}
+            </p>
+          )}
         </div>
+
+        {recommendation.resumeAnalysisWarning && (
+          <div className="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+            {recommendation.resumeAnalysisWarning}
+          </div>
+        )}
 
         {/* Coaching & Prep (Optional) */}
         {(recommendation.coachingMessage || preparationFocus.length > 0) && (
@@ -160,6 +375,18 @@ const SuggestedInterviewCard: React.FC<SuggestedInterviewCardProps> = ({ recomme
               'Start Recommended Interview'
             )}
           </button>
+
+          {onUpdateRecommendation && !isEditing && (
+            <button
+              type="button"
+              onClick={() => setIsEditing(true)}
+              disabled={loading}
+              className="w-full sm:w-auto px-4 h-9 text-slate-700 font-medium text-xs sm:text-sm border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Pencil size={13} />
+              Edit Configuration
+            </button>
+          )}
 
           <button
             onClick={onCustomize ? onCustomize : () => navigate('/generate')}

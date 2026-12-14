@@ -184,4 +184,56 @@ describe('Interview Lookup & Preview Resume Compatibility', () => {
 
     openSpy.mockRestore();
   });
+
+  it('renders the welcoming Interview Start card, checklist, and Start My Interview action for Ready interviews', () => {
+    const startInterviewMock = vi.fn();
+    mockUseParams.mockReturnValue({ id: 'interview_ready_1' });
+    mockUseInterview.mockReturnValue({
+      interviews: [
+        {
+          id: 'interview_ready_1',
+          userId: 'user_1',
+          company: 'PrepPilot Labs',
+          role: 'AI Engineer',
+          status: 'Ready',
+          interviewType: 'Technical',
+          difficulty: 'Medium',
+          duration: 30,
+          totalQuestions: 5,
+          resumeId: null,
+          questions: [],
+          metadata: {
+            createdAt: '2026-12-13T12:00:00.000Z',
+          },
+          createdAt: '2026-12-13T12:00:00.000Z',
+        },
+      ],
+      loading: false,
+      refreshInterviews: mockRefreshInterviews,
+      startInterview: startInterviewMock,
+    });
+    mockUseResume.mockReturnValue({
+      resumes: [],
+      loading: false,
+      refreshResumes: mockRefreshResumes,
+    });
+
+    render(React.createElement(InterviewPage));
+
+    expect(screen.getByText('Your next opportunity starts here.')).toBeTruthy();
+    expect(
+      screen.getByText(
+        'Every great interview begins with preparation. Take a deep breath, trust what you know, and give it your best.'
+      )
+    ).toBeTruthy();
+    expect(screen.getByText('Find a quiet and comfortable place.')).toBeTruthy();
+    expect(screen.getByText('Make sure your microphone, camera, and internet connection are ready.')).toBeTruthy();
+    expect(screen.getByText('Take your time and answer confidently.')).toBeTruthy();
+    expect(screen.getByText("You've got this. Focus on one question at a time.")).toBeTruthy();
+    expect(screen.getByText('30 minutes')).toBeTruthy();
+
+    const startBtn = screen.getByRole('button', { name: /Start My Interview/i });
+    fireEvent.click(startBtn);
+    expect(startInterviewMock).toHaveBeenCalledWith('interview_ready_1');
+  });
 });

@@ -50,12 +50,17 @@ export class AchievementRuleEngine {
       result.evaluated = definitions.length;
 
       await db.runTransaction(async (transaction) => {
+        // Step 1: Read all document snapshots first (Firestore transactions require all reads before all writes)
+        const entries = [];
         for (const definition of definitions) {
           const docId = `${userId}_${definition.key}`;
           const achievementRef = db.collection('userAchievements').doc(docId);
-          
           const docSnapshot = await transaction.get(achievementRef);
-          
+          entries.push({ definition, achievementRef, docSnapshot });
+        }
+
+        // Step 2: Evaluate rules and queue writes
+        for (const { definition, achievementRef, docSnapshot } of entries) {
           let currentProgress = 0;
           let isUnlocked = false;
           let createdAt = new Date().toISOString();

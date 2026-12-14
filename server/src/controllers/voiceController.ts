@@ -1,38 +1,80 @@
 import { Request, Response } from 'express';
 import { VoiceSessionService } from '../services/voice/voiceSessionService';
+import { getInterviewSessionById } from '../services/runtime/sessionStorageService';
+import { issueWsTicket } from '../services/voice/wsTicketService';
 import { voiceConfig } from '../config/voiceConfig';
 import { logger } from '../utils/logger';
 
-// In a real app, you might manage these in a Map or DB
-const activeVoiceSessions = new Map<string, VoiceSessionService>();
+interface ActiveVoiceSessionEntry {
+  service: VoiceSessionService;
+  userId: string;
+}
+
+const activeVoiceSessions = new Map<string, ActiveVoiceSessionEntry>();
+
+function getAuthUserId(req: Request): string | null {
+  const authReq = req as unknown as { auth?: (() => { userId?: string }) | { userId?: string } };
+  if (typeof authReq.auth === 'function') {
+    return authReq.auth()?.userId ?? null;
+  }
+  return authReq.auth?.userId ?? null;
+}
+
+async function authorizeSessionOwner(
+  req: Request,
+  res: Response,
+  sessionId: string
+): Promise<string | null> {
+  const userId = getAuthUserId(req);
+  if (!userId) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return null;
+  }
+
+  const existingEntry = activeVoiceSessions.get(sessionId);
+  if (existingEntry) {
+    if (existingEntry.userId !== userId) {
+      res.status(403).json({ error: 'Forbidden' });
+      return null;
+    }
+    return userId;
+  }
+
+  const session = await getInterviewSessionById(sessionId);
+  if (!session) {
+    res.status(404).json({ error: 'Session not found' });
+    return null;
+  }
+  if (session.userId !== userId) {
+    res.status(403).json({ error: 'Forbidden' });
+    return null;
+  }
+
+  return userId;
+}
 
 export const startVoiceSession = async (req: Request, res: Response) => {
   try {
     const sessionId = req.params.sessionId as string;
-    
-    if (activeVoiceSessions.has(sessionId)) {
-      return res.status(400).json({ error: 'Voice session already active' });
+    const userId = await authorizeSessionOwner(req, res, sessionId);
+    if (!userId) return;
+
+    const existing = activeVoiceSessions.get(sessionId);
+    if (existing) {
+      return res.json({ success: true, session: existing.service.getSession(), reused: true });
     }
 
     const voiceSessionService = new VoiceSessionService(sessionId);
-    
-    activeVoiceSessions.set(sessionId, voiceSessionService);
+    activeVoiceSessions.set(sessionId, { service: voiceSessionService, userId });
 
     await voiceSessionService.startSession();
 
-    logger.info({ 
+    logger.info({
       event: 'Voice session started',
       sessionId,
       model: voiceConfig.deepgram.model,
       language: voiceConfig.deepgram.language
     });
-    
-    try {
-      const dgPkg = require('@deepgram/sdk/package.json');
-      logger.debug({ event: 'Deepgram SDK version', version: dgPkg.version });
-    } catch {
-      logger.debug({ event: 'Deepgram SDK version', version: 'unknown' });
-    }
 
     res.json({ success: true, session: voiceSessionService.getSession() });
   } catch (error) {
@@ -44,14 +86,15 @@ export const startVoiceSession = async (req: Request, res: Response) => {
 export const stopVoiceSession = async (req: Request, res: Response) => {
   try {
     const sessionId = req.params.sessionId as string;
-    const voiceSessionService = activeVoiceSessions.get(sessionId);
-    
-    if (!voiceSessionService) {
-      // It's already stopped or was never started, return success
+    const userId = await authorizeSessionOwner(req, res, sessionId);
+    if (!userId) return;
+
+    const entry = activeVoiceSessions.get(sessionId);
+    if (!entry) {
       return res.json({ success: true, message: 'Voice session was not active' });
     }
 
-    voiceSessionService.stopSession();
+    entry.service.stopSession();
     activeVoiceSessions.delete(sessionId);
 
     res.json({ success: true });
@@ -64,13 +107,15 @@ export const stopVoiceSession = async (req: Request, res: Response) => {
 export const getVoiceSessionStatus = async (req: Request, res: Response) => {
   try {
     const sessionId = req.params.sessionId as string;
-    const voiceSessionService = activeVoiceSessions.get(sessionId);
-    
-    if (!voiceSessionService) {
+    const userId = await authorizeSessionOwner(req, res, sessionId);
+    if (!userId) return;
+
+    const entry = activeVoiceSessions.get(sessionId);
+    if (!entry) {
       return res.json({ status: 'NOT_FOUND' });
     }
 
-    res.json({ session: voiceSessionService.getSession() });
+    res.json({ session: entry.service.getSession() });
   } catch (error) {
     logger.error({ event: 'Error getting voice session status', error: (error as Error).message });
     res.status(500).json({ error: 'Failed to get voice session status' });
@@ -80,38 +125,37 @@ export const getVoiceSessionStatus = async (req: Request, res: Response) => {
 export const replayQuestion = async (req: Request, res: Response) => {
   try {
     const sessionId = req.params.sessionId as string;
-    const { text } = req.body;
+    const userId = await authorizeSessionOwner(req, res, sessionId);
+    if (!userId) return;
 
-    const voiceSessionService = activeVoiceSessions.get(sessionId);
-    if (!voiceSessionService) {
+    const { text } = req.body;
+    const entry = activeVoiceSessions.get(sessionId);
+    if (!entry) {
       return res.status(404).json({ error: 'Voice session not found' });
     }
 
-    // Convert text to speech
-    const audioBuffer = await voiceSessionService.speak(text);
-    
+    const audioBuffer = await entry.service.speak(text);
+
     if (audioBuffer) {
-      // Send audio directly as response for playback, or just send a success 
-      // and use websocket to transmit. 
-      // Here we send back base64 for simplicity
       res.json({ success: true, audio: audioBuffer.toString('base64') });
     } else {
       res.status(500).json({ error: 'Failed to generate audio' });
     }
-
   } catch (error) {
     logger.error({ event: 'Error replaying question', error: (error as Error).message });
     res.status(500).json({ error: 'Failed to replay question' });
   }
 };
+
 export const startAnswer = async (req: Request, res: Response) => {
   try {
     const sessionId = req.params.sessionId as string;
-    const voiceSessionService = activeVoiceSessions.get(sessionId);
-    if (!voiceSessionService) return res.status(404).json({ error: 'Voice session not found' });
-    
-    // Starting an answer shouldn't clear transcript unless specifically requested,
-    // but in this flow, start answer transitions the state.
+    const userId = await authorizeSessionOwner(req, res, sessionId);
+    if (!userId) return;
+
+    const entry = activeVoiceSessions.get(sessionId);
+    if (!entry) return res.status(404).json({ error: 'Voice session not found' });
+
     res.json({ success: true });
   } catch {
     res.status(500).json({ error: 'Failed to start answer' });
@@ -121,11 +165,13 @@ export const startAnswer = async (req: Request, res: Response) => {
 export const finishAnswer = async (req: Request, res: Response) => {
   try {
     const sessionId = req.params.sessionId as string;
-    const voiceSessionService = activeVoiceSessions.get(sessionId);
-    if (!voiceSessionService) return res.status(404).json({ error: 'Voice session not found' });
-    
-    // Mark as submitting
-    res.json({ success: true, transcript: voiceSessionService.getCurrentTranscript() });
+    const userId = await authorizeSessionOwner(req, res, sessionId);
+    if (!userId) return;
+
+    const entry = activeVoiceSessions.get(sessionId);
+    if (!entry) return res.status(404).json({ error: 'Voice session not found' });
+
+    res.json({ success: true, transcript: entry.service.getCurrentTranscript() });
   } catch {
     res.status(500).json({ error: 'Failed to finish answer' });
   }
@@ -134,11 +180,13 @@ export const finishAnswer = async (req: Request, res: Response) => {
 export const restartAnswer = async (req: Request, res: Response) => {
   try {
     const sessionId = req.params.sessionId as string;
-    const voiceSessionService = activeVoiceSessions.get(sessionId);
-    if (!voiceSessionService) return res.status(404).json({ error: 'Voice session not found' });
-    
-    // Clear transcript
-    voiceSessionService.clearTranscript();
+    const userId = await authorizeSessionOwner(req, res, sessionId);
+    if (!userId) return;
+
+    const entry = activeVoiceSessions.get(sessionId);
+    if (!entry) return res.status(404).json({ error: 'Voice session not found' });
+
+    entry.service.clearTranscript();
     res.json({ success: true });
   } catch {
     res.status(500).json({ error: 'Failed to restart answer' });
@@ -148,18 +196,68 @@ export const restartAnswer = async (req: Request, res: Response) => {
 export const nextQuestion = async (req: Request, res: Response) => {
   try {
     const sessionId = req.params.sessionId as string;
-    const voiceSessionService = activeVoiceSessions.get(sessionId);
-    if (!voiceSessionService) return res.status(404).json({ error: 'Voice session not found' });
-    
-    // Reset state for next question
-    voiceSessionService.clearTranscript();
+    const userId = await authorizeSessionOwner(req, res, sessionId);
+    if (!userId) return;
+
+    const entry = activeVoiceSessions.get(sessionId);
+    if (!entry) return res.status(404).json({ error: 'Voice session not found' });
+
+    entry.service.clearTranscript();
     res.json({ success: true });
   } catch {
     res.status(500).json({ error: 'Failed to fetch next question' });
   }
 };
 
+export const getActiveVoiceSession = (sessionId: string): VoiceSessionService | undefined => {
+  return activeVoiceSessions.get(sessionId)?.service;
+};
 
-export const getActiveVoiceSession = (sessionId: string) => {
-  return activeVoiceSessions.get(sessionId);
+export const getActiveVoiceSessionOwner = (sessionId: string): string | undefined => {
+  return activeVoiceSessions.get(sessionId)?.userId;
+};
+
+export const issueVoiceWsTicket = async (req: Request, res: Response) => {
+  try {
+    const sessionId = req.params.sessionId as string;
+    const userId = await authorizeSessionOwner(req, res, sessionId);
+    if (!userId) return;
+
+    const issued = await issueWsTicket({
+      userId,
+      sessionId,
+      endpoint: 'voice',
+    });
+
+    res.json(issued);
+  } catch (error) {
+    logger.error({
+      event: 'Failed to issue voice WebSocket ticket',
+      error: error instanceof Error ? error.message : 'Unknown error',
+    });
+    res.status(500).json({ error: 'Failed to issue WebSocket ticket' });
+  }
+};
+
+export const issueDeepgramWsTicket = async (req: Request, res: Response) => {
+  try {
+    const userId = getAuthUserId(req);
+    if (!userId) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+
+    const issued = await issueWsTicket({
+      userId,
+      sessionId: null,
+      endpoint: 'deepgram',
+    });
+
+    res.json(issued);
+  } catch (error) {
+    logger.error({
+      event: 'Failed to issue deepgram WebSocket ticket',
+      error: error instanceof Error ? error.message : 'Unknown error',
+    });
+    res.status(500).json({ error: 'Failed to issue WebSocket ticket' });
+  }
 };

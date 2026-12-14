@@ -8,12 +8,14 @@ interface ResumeListProps {
   resumes: Resume[];
   onSetDefault: (id: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  onRetryAnalysis?: (id: string) => Promise<void>;
 }
 
 export const ResumeList: React.FC<ResumeListProps> = ({ 
   resumes, 
   onSetDefault, 
-  onDelete
+  onDelete,
+  onRetryAnalysis
 }) => {
   if (resumes.length === 0) {
     return (
@@ -42,6 +44,7 @@ export const ResumeList: React.FC<ResumeListProps> = ({
             resume={resume}
             onSetDefault={onSetDefault}
             onDelete={onDelete}
+            onRetryAnalysis={onRetryAnalysis}
           />
         ))}
       </AnimatePresence>

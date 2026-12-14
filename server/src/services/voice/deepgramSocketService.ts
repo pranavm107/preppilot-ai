@@ -27,7 +27,7 @@ export class DeepgramSocketService extends EventEmitter {
       language: voiceConfig.deepgram.language,
       smart_format: true,
       interim_results: true,
-      endpointing: 300,
+      endpointing: 600,
       encoding: 'linear16',
       sample_rate: 16000,
       channels: 1
@@ -56,14 +56,16 @@ export class DeepgramSocketService extends EventEmitter {
     });
 
     this.liveClient.on(LiveTranscriptionEvents.Transcript, (data) => {
-      console.log('Transcript Event:', JSON.stringify(data, null, 2));
       if (data.channel && data.channel.alternatives && data.channel.alternatives[0]) {
         const transcript = data.channel.alternatives[0].transcript;
         const words = data.channel.alternatives[0].words || [];
         const isFinal = data.is_final;
         const speechFinal = data.speech_final;
-        
+
         if (transcript.trim().length > 0) {
+          console.log(
+            `[Deepgram] transcript received: chars=${transcript.trim().length}, isFinal=${Boolean(isFinal)}, speechFinal=${Boolean(speechFinal)}`
+          );
           this.emit(VoiceEvent.TRANSCRIPT, { transcript, words, isFinal, speechFinal });
         }
       }
@@ -94,8 +96,6 @@ export class DeepgramSocketService extends EventEmitter {
 
   public sendAudio(chunk: Buffer) {
     if (!this.liveClient) return;
-
-    console.log(`Sending audio chunk: ${chunk.length} bytes, Deepgram ReadyState: ${this.liveClient.getReadyState()}`);
 
     if (this.liveClient.getReadyState() !== 1 /* OPEN */) {
       this.pendingChunks.push(chunk);

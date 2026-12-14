@@ -28,11 +28,20 @@ export const enrichRecommendation = async (
       career: {
         targetRole: context.profile.targetRole,
         targetCompany: context.profile.targetCompany,
-        experienceLevel: context.profile.experienceLevel
+        experienceLevel: context.profile.experienceLevel,
+        technicalSkills: context.profile.technicalSkills,
+        careerGoals: context.profile.careerGoals,
+        preferredInterviewType: context.profile.preferredInterviewType,
       },
       resume: {
         skills: context.resume.skills,
-        hasAnalysis: context.resume.hasAnalysis
+        hasAnalysis: context.resume.hasAnalysis,
+        ...(context.resume.hasAnalysis && context.resume.extractedTextSnippet
+          ? { extractedSummary: context.resume.extractedTextSnippet }
+          : {}),
+        ...(context.resume.hasAnalysis && context.resume.recommendedRoles?.length
+          ? { recommendedRoles: context.resume.recommendedRoles }
+          : {}),
       },
       performance: {
         completedInterviews: context.performance.completedInterviews,

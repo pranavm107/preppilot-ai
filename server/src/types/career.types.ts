@@ -1,6 +1,19 @@
+export interface UserCareerProfilePreferences {
+  targetRole?: string;
+  targetCompany?: string;
+  experienceLevel?: 'Student' | 'Junior' | 'Mid' | 'Senior' | 'Lead';
+  technicalSkills?: string[];
+  careerGoals?: string;
+  preferredInterviewType?: 'Technical' | 'HR' | 'Behavioral' | 'Mixed' | 'MCQ';
+  selectedResumeId?: string | null;
+  recommendedRoles?: string[];
+  updatedAt?: string;
+}
+
 export interface CareerProfile {
   id?: string;
   userId: string;
+  profile?: UserCareerProfilePreferences;
   careerScore: number;
   careerReadiness: string;
   careerSummary: string;

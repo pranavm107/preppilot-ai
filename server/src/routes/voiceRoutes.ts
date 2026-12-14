@@ -1,11 +1,19 @@
 import express from 'express';
 import { requireAuth } from '@clerk/express';
-import { startVoiceSession, stopVoiceSession, replayQuestion, getVoiceSessionStatus } from '../controllers/voiceController';
+import {
+  startVoiceSession,
+  stopVoiceSession,
+  replayQuestion,
+  getVoiceSessionStatus,
+  issueVoiceWsTicket,
+  issueDeepgramWsTicket,
+} from '../controllers/voiceController';
 import { startAnswer, finishAnswer, restartAnswer, nextQuestion } from '../controllers/voiceController';
 
 const router = express.Router();
 
-// Start a voice session
+router.post('/ws-ticket', requireAuth(), issueDeepgramWsTicket);
+router.post('/session/:sessionId/ws-ticket', requireAuth(), issueVoiceWsTicket);
 router.post('/session/:sessionId/start', requireAuth(), startVoiceSession);
 
 // Stop a voice session

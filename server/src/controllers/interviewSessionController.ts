@@ -7,6 +7,8 @@ import { deleteInterview } from '../services/interview/interviewStorageService';
 import { getActiveVoiceSession } from './voiceController';
 import { generateCommunicationAnalytics } from '../services/speech/speechAnalyticsEngine';
 import { saveSpeechAnalytics, getSessionSpeechSummary, getSpeechTimeline } from '../services/speech/speechStorageService';
+import { processConversationalTurn } from '../services/voice/conversationalTurnService';
+import type { ConversationalTurnAction } from '../types/conversationalInterview';
 
 export const createNewSession = async (req: Request, res: Response) => {
   try {
@@ -396,6 +398,45 @@ export const submitAdaptiveAnswer = async (req: Request, res: Response) => {
   } catch (error: unknown) {
     console.error('Failed to submit adaptive answer:', error);
     const msg = error instanceof Error ? error.message : 'Failed to submit adaptive answer';
+    res.status(500).json({ error: msg });
+  }
+};
+
+const VALID_TURN_ACTIONS: ConversationalTurnAction[] = ['INIT', 'USER_RESPONSE', 'REPEAT', 'PAUSE', 'RESUME', 'END'];
+
+export const handleConversationalTurn = async (req: Request, res: Response) => {
+  try {
+    const authReq = req as any;
+    const userId = authReq.auth?.userId || authReq.auth?.()?.userId;
+    if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+
+    const sessionId = req.params.sessionId as string;
+    const { action, transcript, turnId, answerStartTime, wordCount, candidateName } = req.body || {};
+
+    if (!action || !VALID_TURN_ACTIONS.includes(action)) {
+      return res.status(400).json({ error: 'Invalid conversational turn action' });
+    }
+    if (transcript !== undefined && (typeof transcript !== 'string' || transcript.length > 10000)) {
+      return res.status(400).json({ error: 'Transcript is invalid or too long' });
+    }
+
+    const result = await processConversationalTurn(
+      sessionId,
+      userId,
+      { action, transcript, turnId, answerStartTime, wordCount },
+      typeof candidateName === 'string' ? candidateName : undefined
+    );
+
+    res.json(result);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'Failed to process conversational turn';
+    if (msg === 'SESSION_NOT_FOUND' || msg === 'INTERVIEW_NOT_FOUND') {
+      return res.status(404).json({ error: 'Session or interview not found' });
+    }
+    if (msg === 'FORBIDDEN') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    console.error('Failed to process conversational turn:', error);
     res.status(500).json({ error: msg });
   }
 };

@@ -26,6 +26,11 @@ interface AuthRequest extends Request {
 }
 
 import { getCareerMetrics } from '../services/career/careerMetricsService';
+import {
+  CareerProfilePreferencesSchema,
+  getResolvedCareerProfile,
+  upsertUserCareerProfile,
+} from '../services/career/careerProfileService';
 
 export const getDashboard = async (req: AuthRequest, res: Response) => {
   try {
@@ -151,5 +156,52 @@ export const generateCoaching = async (req: AuthRequest, res: Response) => {
     } else {
       res.status(500).json({ error: 'An unexpected error occurred', code: 'INTERNAL_ERROR' });
     }
+  }
+};
+
+export const getCareerProfilePreferences = async (req: AuthRequest, res: Response) => {
+  try {
+    const auth = getAuth(req);
+    const userId = auth?.userId;
+    if (!userId) {
+      return res.status(401).json({ error: 'Unauthorized', code: 'UNAUTHORIZED' });
+    }
+
+    const result = await getResolvedCareerProfile(userId);
+    res.json({ success: true, data: result });
+  } catch (error: any) {
+    console.error('GET /api/career/profile Error:', error);
+    res.status(500).json({ error: 'Failed to fetch career profile', code: 'INTERNAL_ERROR' });
+  }
+};
+
+export const updateCareerProfilePreferences = async (req: AuthRequest, res: Response) => {
+  try {
+    const auth = getAuth(req);
+    const userId = auth?.userId;
+    if (!userId) {
+      return res.status(401).json({ error: 'Unauthorized', code: 'UNAUTHORIZED' });
+    }
+
+    const parseResult = CareerProfilePreferencesSchema.safeParse(req.body);
+    if (!parseResult.success) {
+      return res.status(400).json({
+        error: 'Invalid career profile data',
+        code: 'VALIDATION_ERROR',
+        details: parseResult.error.format(),
+      });
+    }
+
+    const saved = await upsertUserCareerProfile(userId, parseResult.data);
+    res.json({ success: true, data: { profile: saved } });
+  } catch (error: any) {
+    console.error('PUT /api/career/profile Error:', error);
+    if (error.message?.includes('Unauthorized')) {
+      return res.status(403).json({ error: error.message, code: 'FORBIDDEN' });
+    }
+    if (error.message?.includes('not found')) {
+      return res.status(404).json({ error: error.message, code: 'NOT_FOUND' });
+    }
+    res.status(500).json({ error: 'Failed to update career profile', code: 'INTERNAL_ERROR' });
   }
 };
