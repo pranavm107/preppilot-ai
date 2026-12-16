@@ -11,6 +11,42 @@ import { generateInterviewSlug } from '../utils/slugHelper';
 import { API_BASE_URL } from '../config/api';
 import { useSettings } from '../hooks/useSettings';
 import type { InterviewType, InterviewDifficulty, ExperienceLevel } from '../types';
+import {
+  DEFAULT_INTERVIEW_DURATION_MINUTES,
+  DEFAULT_INTERVIEW_TIER,
+  type InterviewDurationMinutes,
+  type InterviewTier,
+  getDurationForTier,
+  getTierForDuration,
+} from '../types/interview';
+
+const INTERVIEW_DURATION_OPTIONS: Array<{
+  tier: InterviewTier;
+  durationMinutes: InterviewDurationMinutes;
+  title: string;
+  focus: string;
+  badge?: string;
+}> = [
+  {
+    tier: 'QUICK_SCREENING',
+    durationMinutes: 15,
+    title: 'Quick Screening',
+    focus: 'Initial screening & core competency check',
+  },
+  {
+    tier: 'STANDARD',
+    durationMinutes: 30,
+    title: 'Standard Interview',
+    focus: 'Complete 6-stage professional interview',
+    badge: 'Default',
+  },
+  {
+    tier: 'ADVANCED_TECHNICAL',
+    durationMinutes: 45,
+    title: 'Advanced Technical',
+    focus: 'In-depth technical & problem-solving assessment',
+  },
+];
 
 interface SmartSetupResult {
   role: string;
@@ -84,7 +120,12 @@ Software Engineer | FinTech Solutions (2019 - 2022)
     difficulty: (recommendation ? (difficultyMap[recommendation.difficulty] || 'Medium') : 'Medium') as InterviewDifficulty,
     experienceLevel: (recommendation ? (experienceMap[recommendation.experienceLevel] || 'Mid') : 'Mid') as ExperienceLevel,
     language: 'English',
-    duration: recommendation?.durationMinutes || 30,
+    interviewTier: (recommendation?.durationMinutes
+      ? getTierForDuration(recommendation.durationMinutes)
+      : DEFAULT_INTERVIEW_TIER) as InterviewTier,
+    duration: (recommendation?.durationMinutes === 15 || recommendation?.durationMinutes === 45
+      ? recommendation.durationMinutes
+      : DEFAULT_INTERVIEW_DURATION_MINUTES) as InterviewDurationMinutes,
     totalQuestions: recommendation?.questionCount || 5,
   });
   
@@ -117,7 +158,8 @@ Software Engineer | FinTech Solutions (2019 - 2022)
       difficulty: preferredDiff as InterviewDifficulty,
       experienceLevel: 'Mid',
       language: 'English',
-      duration: 30,
+      interviewTier: DEFAULT_INTERVIEW_TIER,
+      duration: DEFAULT_INTERVIEW_DURATION_MINUTES,
       totalQuestions: 5,
     });
     setJobDescription('');
@@ -213,6 +255,9 @@ Software Engineer | FinTech Solutions (2019 - 2022)
           difficulty: formData.difficulty,
           candidateExperienceLevel: formData.experienceLevel,
           language: formData.language,
+          durationMinutes: formData.duration,
+          interviewTier: formData.interviewTier,
+          ...(jobDescription.trim() && { jobDescription: jobDescription.trim() }),
           totalQuestions: formData.totalQuestions,
           company: formData.company,
           role: formData.role,
@@ -279,7 +324,8 @@ Software Engineer | FinTech Solutions (2019 - 2022)
           experienceLevel: formData.experienceLevel,
           language: formData.language,
           totalQuestions: formData.totalQuestions,
-          duration: formData.duration || 30,
+          duration: formData.duration,
+          interviewTier: formData.interviewTier,
           aiProvider: 'Groq',
           feedbackId: null
         },
@@ -645,6 +691,67 @@ Software Engineer | FinTech Solutions (2019 - 2022)
 
           </div>
 
+          {/* Interview Duration & Format Selector */}
+          <div className="mt-5 space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-xs sm:text-sm font-semibold text-slate-700">
+                Interview Format &amp; Duration
+              </label>
+              <span className="text-xs text-slate-500">
+                {formData.duration} minutes · 6 structured stages
+              </span>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="Interview Duration"
+              className="grid grid-cols-1 sm:grid-cols-3 gap-3"
+            >
+              {INTERVIEW_DURATION_OPTIONS.map((option) => {
+                const isSelected = formData.interviewTier === option.tier;
+                return (
+                  <button
+                    key={option.tier}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    onClick={() => {
+                      hasUserModifiedSelection.current = true;
+                      setFormData((prev) => ({
+                        ...prev,
+                        interviewTier: option.tier,
+                        duration: getDurationForTier(option.tier),
+                      }));
+                    }}
+                    className={`text-left p-4 rounded-xl border transition-all cursor-pointer ${
+                      isSelected
+                        ? 'border-[#2563EB] bg-blue-50/60 ring-2 ring-blue-500/15 shadow-2xs'
+                        : 'border-[#E2E8F0] bg-[#F8FAFC] hover:border-slate-300 hover:bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span className={`text-xs sm:text-sm font-semibold ${isSelected ? 'text-[#172033]' : 'text-[#172033]'}`}>
+                        {option.title}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {option.badge && (
+                          <span className="px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide rounded bg-blue-100 text-[#2563EB]">
+                            {option.badge}
+                          </span>
+                        )}
+                        <span className={`text-xs font-semibold ${isSelected ? 'text-[#2563EB]' : 'text-[#64748B]'}`}>
+                          {option.durationMinutes} min
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-xs text-[#64748B] leading-relaxed">
+                      {option.focus}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Setup Summary Panel before generation */}
           {analysisResult && (
             <div className="mt-6 bg-slate-50 p-4 rounded-xl border border-slate-200">
@@ -663,8 +770,8 @@ Software Engineer | FinTech Solutions (2019 - 2022)
                   <span className="font-semibold text-slate-800">{formData.difficulty}</span>
                 </div>
                 <div>
-                  <span className="text-slate-500 block mb-0.5 text-xs">Questions</span>
-                  <span className="font-semibold text-slate-800">{formData.totalQuestions}</span>
+                  <span className="text-slate-500 block mb-0.5 text-xs">Duration</span>
+                  <span className="font-semibold text-slate-800">{formData.duration} min</span>
                 </div>
               </div>
             </div>

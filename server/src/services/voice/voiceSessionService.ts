@@ -75,6 +75,10 @@ export class VoiceSessionService extends EventEmitter {
     this.deepgramService.on(VoiceEvent.CONNECTION_LOST, () => this.emit(VoiceEvent.CONNECTION_LOST));
     this.deepgramService.on(VoiceEvent.ERROR, (err) => this.emit(VoiceEvent.ERROR, err));
 
+    this.silenceDetectionService.on(VoiceEvent.USER_STARTED, () => {
+      this.emit(VoiceEvent.USER_STARTED);
+    });
+
     this.silenceDetectionService.on(VoiceEvent.USER_PAUSED, () => {
       this.emit(VoiceEvent.USER_PAUSED);
     });

@@ -8,6 +8,15 @@ import { getActiveVoiceSession } from './voiceController';
 import { generateCommunicationAnalytics } from '../services/speech/speechAnalyticsEngine';
 import { saveSpeechAnalytics, getSessionSpeechSummary, getSpeechTimeline } from '../services/speech/speechStorageService';
 import { processConversationalTurn } from '../services/voice/conversationalTurnService';
+import {
+  computeTimingSnapshot,
+  initializeSessionTiming,
+  initializeStageState,
+  refreshStageElapsed,
+  resolveSessionDurationMs,
+} from '../services/runtime/stageTimingService';
+import { getStageBudgetsForDuration } from '../types/interview';
+import { InterviewSessionState } from '../types/interviewSession';
 import type { ConversationalTurnAction } from '../types/conversationalInterview';
 
 export const createNewSession = async (req: Request, res: Response) => {
@@ -438,5 +447,51 @@ export const handleConversationalTurn = async (req: Request, res: Response) => {
     }
     console.error('Failed to process conversational turn:', error);
     res.status(500).json({ error: msg });
+  }
+};
+
+export const getSessionState = async (req: Request, res: Response) => {
+  try {
+    const authReq = req as any;
+    const userId = authReq.auth?.userId || authReq.auth?.()?.userId;
+    if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+
+    const sessionId = req.params.id as string;
+    const session = await getInterviewSessionById(sessionId);
+    if (!session) {
+      return res.status(404).json({ error: 'Session not found' });
+    }
+    if (session.userId !== userId) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+
+    const interview = await getInterviewById(session.interviewId);
+    const nowMs = Date.now();
+    const isPaused =
+      session.state === InterviewSessionState.PAUSED ||
+      session.conversationState?.phase === 'PAUSED';
+
+    const targetDurationMs = resolveSessionDurationMs(session, interview);
+    const timing = session.timing
+      ? computeTimingSnapshot(session.timing, isPaused, nowMs)
+      : initializeSessionTiming(targetDurationMs, nowMs);
+
+    const stagePlan =
+      session.stagePlan ||
+      interview?.stagePlan ||
+      getStageBudgetsForDuration(interview?.settings?.durationMinutes);
+    const stageState = session.stageState
+      ? refreshStageElapsed(session.stageState, nowMs)
+      : initializeStageState(stagePlan, nowMs);
+
+    res.json({
+      session,
+      timing,
+      stageState,
+      stagePlan,
+      conversationState: session.conversationState || null,
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to recover session state' });
   }
 };

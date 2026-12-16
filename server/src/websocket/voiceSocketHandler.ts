@@ -88,6 +88,31 @@ export const setupVoiceSocket = (_server?: HttpServer): WebSocketServer => {
         ws.send(JSON.stringify({ type: VoiceEvent.CONNECTION_RESTORED }));
       }
     };
+    const handleStageChanged = (data: unknown) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: VoiceEvent.STAGE_CHANGED, data }));
+      }
+    };
+    const handleTimeWarning = (data: unknown) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: VoiceEvent.TIME_WARNING, data }));
+      }
+    };
+    const handleSessionPaused = (data: unknown) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: VoiceEvent.SESSION_PAUSED, data }));
+      }
+    };
+    const handleSessionResumed = (data: unknown) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: VoiceEvent.SESSION_RESUMED, data }));
+      }
+    };
+    const handleInterviewCompleted = (data: unknown) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: VoiceEvent.INTERVIEW_COMPLETED, data }));
+      }
+    };
     const handleError = (err: unknown) => {
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({
@@ -104,6 +129,11 @@ export const setupVoiceSocket = (_server?: HttpServer): WebSocketServer => {
     voiceSessionService.on(VoiceEvent.USER_STARTED, handleUserStarted);
     voiceSessionService.on(VoiceEvent.CONNECTION_LOST, handleConnectionLost);
     voiceSessionService.on(VoiceEvent.CONNECTION_RESTORED, handleConnectionRestored);
+    voiceSessionService.on(VoiceEvent.STAGE_CHANGED, handleStageChanged);
+    voiceSessionService.on(VoiceEvent.TIME_WARNING, handleTimeWarning);
+    voiceSessionService.on(VoiceEvent.SESSION_PAUSED, handleSessionPaused);
+    voiceSessionService.on(VoiceEvent.SESSION_RESUMED, handleSessionResumed);
+    voiceSessionService.on(VoiceEvent.INTERVIEW_COMPLETED, handleInterviewCompleted);
     voiceSessionService.on(VoiceEvent.ERROR, handleError);
 
     ws.on('message', (message: Buffer | ArrayBuffer | Buffer[]) => {
@@ -120,6 +150,11 @@ export const setupVoiceSocket = (_server?: HttpServer): WebSocketServer => {
       voiceSessionService.off(VoiceEvent.USER_STARTED, handleUserStarted);
       voiceSessionService.off(VoiceEvent.CONNECTION_LOST, handleConnectionLost);
       voiceSessionService.off(VoiceEvent.CONNECTION_RESTORED, handleConnectionRestored);
+      voiceSessionService.off(VoiceEvent.STAGE_CHANGED, handleStageChanged);
+      voiceSessionService.off(VoiceEvent.TIME_WARNING, handleTimeWarning);
+      voiceSessionService.off(VoiceEvent.SESSION_PAUSED, handleSessionPaused);
+      voiceSessionService.off(VoiceEvent.SESSION_RESUMED, handleSessionResumed);
+      voiceSessionService.off(VoiceEvent.INTERVIEW_COMPLETED, handleInterviewCompleted);
       voiceSessionService.off(VoiceEvent.ERROR, handleError);
     });
   });

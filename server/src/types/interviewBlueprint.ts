@@ -1,4 +1,4 @@
-import { InterviewSection } from "./interview";
+import { InterviewSection, InterviewStageBudget } from "./interview";
 
 export interface DifficultyPlan {
   easy: number;
@@ -36,6 +36,7 @@ export interface BlueprintMetadata {
 export interface InterviewBlueprint {
   totalQuestions: number;
   duration: number;
+  stagePlan?: InterviewStageBudget[];
   difficulty: DifficultyPlan;
   sections: SectionBlueprint[];
   resumeCoverage: ResumeCoveragePlan;

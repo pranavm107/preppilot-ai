@@ -1,4 +1,4 @@
-import { getGroqClient, generateText } from '../ai/groqClient';
+import { aiGateway } from '../ai/aiGateway';
 import { 
   FollowUpContext, 
   FollowUpEvaluation, 
@@ -164,13 +164,17 @@ export const evaluateAnswerAndGenerateFollowUp = async (context: FollowUpContext
 
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      let text = await generateText(prompt);
-      text = text.replace(/```json/gi, '').replace(/```/g, '').trim();
-      
-      const parsed = JSON.parse(text) as FollowUpQuestion;
-      
-      // Basic validation
-      if (typeof parsed.score !== 'number') throw new Error('Missing or invalid score');
+      const gatewayResult = await aiGateway.executeStructured<FollowUpQuestion>({
+        task: 'FOLLOW_UP_EVALUATION',
+        prompt,
+        validator: (data: any) => {
+          if (!data || typeof data.score !== 'number') {
+            throw new Error('Missing or invalid score');
+          }
+          return data as FollowUpQuestion;
+        },
+      });
+      const parsed = gatewayResult.data;
       
       if (parsed.shouldGenerate && parsed.question) {
         if (validateDuplicate(parsed.question, context.memory)) {

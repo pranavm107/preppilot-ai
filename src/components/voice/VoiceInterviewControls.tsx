@@ -10,6 +10,8 @@ import {
   FileText,
   Keyboard,
   RefreshCw,
+  VideoOff,
+  Video,
 } from 'lucide-react';
 import type { AudioState } from '../../hooks/useVoiceInterview';
 
@@ -19,9 +21,12 @@ interface VoiceInterviewControlsProps {
   isSpeaking: boolean;
   isMuted: boolean;
   isPaused: boolean;
+  isCameraOn?: boolean;
+  cameraAvailable?: boolean;
   showTranscript: boolean;
   showTextFallback: boolean;
   onToggleMute: () => void;
+  onToggleCamera?: () => void;
   onRepeatQuestion: () => void;
   onInterruptAi: () => void;
   onTogglePause: () => void;
@@ -37,9 +42,12 @@ export const VoiceInterviewControls: React.FC<VoiceInterviewControlsProps> = ({
   isSpeaking,
   isMuted,
   isPaused,
+  isCameraOn = false,
+  cameraAvailable = false,
   showTranscript,
   showTextFallback,
   onToggleMute,
+  onToggleCamera,
   onRepeatQuestion,
   onInterruptAi,
   onTogglePause,
@@ -51,136 +59,143 @@ export const VoiceInterviewControls: React.FC<VoiceInterviewControlsProps> = ({
   const isProcessing = audioState === 'PROCESSING';
 
   return (
-    <div className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
-      {/* Primary Voice Control Bar */}
-      <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3">
-        {/* Mute / Unmute */}
+    <div className="bg-white/95 backdrop-blur-sm border border-[#E2E8F0] rounded-2xl px-2.5 sm:px-4 py-1.5 sm:py-2 shadow-md inline-flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 max-w-full">
+      {/* Mute / Unmute */}
+      <button
+        type="button"
+        onClick={onToggleMute}
+        disabled={connectionStatus !== 'connected'}
+        aria-label={isMuted ? 'Unmute Microphone' : 'Mute Microphone'}
+        title={isMuted ? 'Unmute Microphone' : 'Mute Microphone'}
+        aria-pressed={isMuted}
+        className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+          isMuted
+            ? 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+            : 'bg-[#F1F5F9] text-[#172033] border border-[#E2E8F0] hover:bg-slate-200/70'
+        }`}
+      >
+        {isMuted ? <MicOff size={15} /> : <Mic size={15} />}
+        <span className="hidden sm:inline">{isMuted ? 'Unmute' : 'Mute'}</span>
+      </button>
+
+      {/* Camera Toggle */}
+      <button
+        type="button"
+        onClick={onToggleCamera}
+        disabled={!cameraAvailable || !onToggleCamera}
+        aria-label={isCameraOn ? 'Turn Camera Off' : 'Turn Camera On'}
+        title={isCameraOn ? 'Turn Camera Off' : 'Turn Camera On'}
+        aria-pressed={isCameraOn}
+        className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+          isCameraOn
+            ? 'bg-blue-50 text-[#2563EB] border border-blue-200 hover:bg-blue-100/70'
+            : 'bg-[#F1F5F9] text-[#172033] border border-[#E2E8F0] hover:bg-slate-200/70'
+        }`}
+      >
+        {isCameraOn ? <Video size={15} /> : <VideoOff size={15} />}
+        <span className="hidden sm:inline">{isCameraOn ? 'Camera On' : 'Camera Off'}</span>
+      </button>
+
+      {/* Repeat Question */}
+      <button
+        type="button"
+        onClick={onRepeatQuestion}
+        disabled={isProcessing || isSpeaking}
+        aria-label="Repeat Question"
+        title="Repeat Question"
+        className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-medium bg-[#F1F5F9] text-[#172033] border border-[#E2E8F0] hover:bg-slate-200/70 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+      >
+        <RotateCcw size={15} />
+        <span className="hidden md:inline">Repeat</span>
+      </button>
+
+      {/* Manual Interrupt (visible when AI is speaking) */}
+      {isSpeaking && (
         <button
           type="button"
-          onClick={onToggleMute}
-          disabled={connectionStatus !== 'connected'}
-          aria-label={isMuted ? 'Unmute Microphone' : 'Mute Microphone'}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-            isMuted
-              ? 'bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100'
-              : 'bg-slate-100 text-slate-800 hover:bg-slate-200'
-          }`}
+          onClick={onInterruptAi}
+          aria-label="Interrupt AI"
+          title="Interrupt AI"
+          className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-medium bg-[#2563EB] text-white hover:bg-blue-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
         >
-          {isMuted ? <MicOff size={16} /> : <Mic size={16} />}
-          <span>{isMuted ? 'Unmute' : 'Mute'}</span>
+          <Hand size={15} />
+          <span>Interrupt</span>
         </button>
+      )}
 
-        {/* Repeat Question */}
+      {/* Pause / Resume */}
+      <button
+        type="button"
+        onClick={onTogglePause}
+        disabled={isProcessing}
+        aria-label={isPaused ? 'Resume Interview' : 'Pause Interview'}
+        title={isPaused ? 'Resume Interview' : 'Pause Interview'}
+        aria-pressed={isPaused}
+        className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-medium bg-[#F1F5F9] text-[#172033] border border-[#E2E8F0] hover:bg-slate-200/70 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+      >
+        {isPaused ? <Play size={15} /> : <Pause size={15} />}
+        <span className="hidden md:inline">{isPaused ? 'Resume' : 'Pause'}</span>
+      </button>
+
+      {/* Transcript Toggle */}
+      <button
+        type="button"
+        onClick={onToggleTranscript}
+        aria-expanded={showTranscript}
+        aria-label={showTranscript ? 'Hide Transcript' : 'Show Transcript'}
+        title={showTranscript ? 'Hide Transcript' : 'Show Transcript'}
+        className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+          showTranscript
+            ? 'bg-blue-50 text-[#2563EB] border-blue-200'
+            : 'bg-[#F1F5F9] text-[#172033] border-[#E2E8F0] hover:bg-slate-200/70'
+        }`}
+      >
+        <FileText size={15} />
+        <span className="hidden lg:inline">{showTranscript ? 'Hide Transcript' : 'Transcript'}</span>
+      </button>
+
+      {/* Text Fallback Toggle */}
+      <button
+        type="button"
+        onClick={onToggleTextFallback}
+        aria-expanded={showTextFallback}
+        aria-label={showTextFallback ? 'Hide Text Input' : 'Type Fallback'}
+        title={showTextFallback ? 'Hide Text Input' : 'Type Response'}
+        className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+          showTextFallback
+            ? 'bg-blue-50 text-[#2563EB] border-blue-200'
+            : 'bg-[#F1F5F9] text-[#172033] border-[#E2E8F0] hover:bg-slate-200/70'
+        }`}
+      >
+        <Keyboard size={15} />
+        <span className="hidden lg:inline">{showTextFallback ? 'Hide Text' : 'Type'}</span>
+      </button>
+
+      {/* Retry Connection (when errored or disconnected) */}
+      {(connectionStatus === 'error' || audioState === 'ERROR') && (
         <button
           type="button"
-          onClick={onRepeatQuestion}
-          disabled={isProcessing || isSpeaking}
-          aria-label="Repeat Question"
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-slate-100 text-slate-800 hover:bg-slate-200 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          onClick={onRetryConnection}
+          aria-label="Retry Connection"
+          title="Retry Connection"
+          className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-medium bg-[#2563EB] text-white hover:bg-blue-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
         >
-          <RotateCcw size={16} />
-          <span>Repeat</span>
+          <RefreshCw size={15} />
+          <span>Retry</span>
         </button>
+      )}
 
-        {/* Manual Interrupt (visible when AI is speaking) */}
-        {isSpeaking && (
-          <button
-            type="button"
-            onClick={onInterruptAi}
-            aria-label="Interrupt AI"
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-          >
-            <Hand size={16} />
-            <span>Interrupt</span>
-          </button>
-        )}
-
-        {/* Pause / Resume */}
-        <button
-          type="button"
-          onClick={onTogglePause}
-          disabled={isProcessing}
-          aria-label={isPaused ? 'Resume Interview' : 'Pause Interview'}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-slate-100 text-slate-800 hover:bg-slate-200 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-        >
-          {isPaused ? <Play size={16} /> : <Pause size={16} />}
-          <span>{isPaused ? 'Resume' : 'Pause'}</span>
-        </button>
-
-        {/* Retry Connection (when errored or disconnected) */}
-        {(connectionStatus === 'error' || audioState === 'ERROR') && (
-          <button
-            type="button"
-            onClick={onRetryConnection}
-            aria-label="Retry Connection"
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-          >
-            <RefreshCw size={16} />
-            <span>Retry Connection</span>
-          </button>
-        )}
-
-        {/* End Interview */}
-        <button
-          type="button"
-          onClick={onEndInterview}
-          aria-label="End Interview"
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
-        >
-          <PhoneOff size={16} />
-          <span>End Interview</span>
-        </button>
-      </div>
-
-      {/* Secondary Row: Mic Status + Transcript Toggle + Text Fallback Toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 text-xs text-slate-500">
-        <div className="flex items-center gap-2">
-          <span
-            className={`w-2 h-2 rounded-full ${
-              connectionStatus === 'connected' && !isMuted
-                ? 'bg-emerald-500'
-                : isMuted
-                ? 'bg-amber-500'
-                : connectionStatus === 'error'
-                ? 'bg-rose-500'
-                : 'bg-slate-400'
-            }`}
-          />
-          <span>
-            {connectionStatus === 'connected'
-              ? isMuted
-                ? 'Microphone muted'
-                : 'Microphone active'
-              : connectionStatus === 'connecting'
-              ? 'Connecting voice...'
-              : connectionStatus === 'error'
-              ? 'Voice connection unavailable'
-              : 'Voice disconnected'}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onToggleTranscript}
-            aria-expanded={showTranscript}
-            className="inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-900 font-medium cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded"
-          >
-            <FileText size={14} />
-            <span>{showTranscript ? 'Hide Transcript' : 'Show Transcript'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleTextFallback}
-            aria-expanded={showTextFallback}
-            className="inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-900 font-medium cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded"
-          >
-            <Keyboard size={14} />
-            <span>{showTextFallback ? 'Hide Text Input' : 'Type Fallback'}</span>
-          </button>
-        </div>
-      </div>
+      {/* End Interview (red styling reserved strictly for ending) */}
+      <button
+        type="button"
+        onClick={onEndInterview}
+        aria-label="End Interview"
+        title="End Interview"
+        className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+      >
+        <PhoneOff size={15} />
+        <span>End Interview</span>
+      </button>
     </div>
   );
 };

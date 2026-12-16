@@ -1,0 +1,68 @@
+rules_version = '2';
+
+// PROPOSED FIRESTORE SECURITY RULES (FOR REVIEW ONLY — NOT DEPLOYED)
+// PrepPilot AI uses Clerk authentication on the Express backend and Firebase Admin SDK
+// for authoritative server writes. Client SDK direct writes to sensitive collections
+// must be denied, and user-owned reads must be scoped to the authenticated user.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Server-only internal collections (Admin SDK bypasses rules)
+    match /wsTickets/{ticketId} {
+      allow read, write: if false;
+    }
+
+    match /sessionEvents/{eventId} {
+      allow read, write: if false;
+    }
+
+    match /competencyEvidence/{sessionId} {
+      allow read: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /interviewReports/{reportId} {
+      allow read: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /interviewSessions/{sessionId} {
+      allow read: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      allow write: if false;
+
+      match /live_evaluations/{evalId} {
+        allow read: if isAuthenticated() &&
+          get(/databases/$(database)/documents/interviewSessions/$(sessionId)).data.userId == request.auth.uid;
+        allow write: if false;
+      }
+    }
+
+    match /interviews/{interviewId} {
+      allow read: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAuthenticated() && resource.data.userId == request.auth.uid;
+    }
+
+    match /resumes/{resumeId} {
+      allow read: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /users/{userId} {
+      allow read, write: if isOwner(userId);
+    }
+
+    // Deny all other collections by default (replaces any wildcard allow rules)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+

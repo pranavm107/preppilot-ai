@@ -1,4 +1,5 @@
 import type { ConversationState } from './conversationalInterview';
+import type { InterviewStageBudget, InterviewStageId } from './interview';
 
 export enum InterviewSessionState {
   CREATED = 'CREATED',
@@ -23,6 +24,48 @@ export enum QuestionState {
   EXPIRED = 'EXPIRED'
 }
 
+export type StageTransitionReason =
+  | 'EVIDENCE_MET'
+  | 'TIME_BUDGET_SOFT_CAP'
+  | 'WRAP_UP_THRESHOLD'
+  | 'USER_ENDED';
+
+export interface SessionTimingState {
+  targetDurationMs: number;
+  startedAtMs?: number;
+  lastResumedAtMs?: number;
+  activeElapsedMs: number;
+  pausedDurationMs: number;
+  remainingMs: number;
+  wrapUpThresholdMs: number;
+  wrapUpTriggeredAt?: string;
+  serverNowMs: number;
+  isOvertime: boolean;
+}
+
+export interface StageHistoryEntry {
+  stageId: InterviewStageId;
+  startedAt: string;
+  completedAt?: string;
+  elapsedMs: number;
+  targetMs: number;
+  transitionReason?: StageTransitionReason;
+}
+
+export interface InterviewStageState {
+  currentStageId: InterviewStageId;
+  currentStageIndex: number;
+  stageStartedAt: string;
+  stageElapsedMs: number;
+  stageRemainingMs: number;
+  minMs: number;
+  targetMs: number;
+  maxMs: number;
+  pendingTransition: boolean;
+  completedStages: InterviewStageId[];
+  stageHistory: StageHistoryEntry[];
+}
+
 export interface SessionAnswer {
   id: string;
   sessionId: string;
@@ -33,6 +76,10 @@ export interface SessionAnswer {
   durationMs: number;
   wordCount: number;
   questionIndex: number;
+  stageId?: InterviewStageId;
+  isFollowUp?: boolean;
+  parentQuestionId?: string | null;
+  turnId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -106,4 +153,7 @@ export interface InterviewSession {
     score: number;
   }[];
   conversationState?: ConversationState;
+  timing?: SessionTimingState;
+  stageState?: InterviewStageState;
+  stagePlan?: InterviewStageBudget[];
 }

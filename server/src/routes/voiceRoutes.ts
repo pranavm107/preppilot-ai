@@ -9,11 +9,12 @@ import {
   issueDeepgramWsTicket,
 } from '../controllers/voiceController';
 import { startAnswer, finishAnswer, restartAnswer, nextQuestion } from '../controllers/voiceController';
+import { wsTicketLimiter } from '../middleware/rateLimiter';
 
 const router = express.Router();
 
-router.post('/ws-ticket', requireAuth(), issueDeepgramWsTicket);
-router.post('/session/:sessionId/ws-ticket', requireAuth(), issueVoiceWsTicket);
+router.post('/ws-ticket', requireAuth(), wsTicketLimiter, issueDeepgramWsTicket);
+router.post('/session/:sessionId/ws-ticket', requireAuth(), wsTicketLimiter, issueVoiceWsTicket);
 router.post('/session/:sessionId/start', requireAuth(), startVoiceSession);
 
 // Stop a voice session

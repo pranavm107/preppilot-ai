@@ -156,4 +156,37 @@ describe('InterviewRuntime - Voice-First AI Interview Interface', () => {
       expect(endCalls.length).toBe(1);
     });
   });
+
+  it('transitions cleanly from loading state to active studio without Rules-of-Hooks errors', async () => {
+    (useInterviewSession as any).mockReturnValueOnce({
+      session: null,
+      interview: null,
+      loading: true,
+      error: null,
+      reportPending: false,
+      startSession: vi.fn(),
+      elapsedSeconds: 0,
+    });
+
+    const { rerender } = render(
+      <MemoryRouter initialEntries={['/session/sess-voice-1']}>
+        <Routes>
+          <Route path="/session/:sessionId" element={<InterviewRuntime />} />
+          <Route path="/report/:sessionId" element={<div>Report Page</div>} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    // Rerender once session finishes loading
+    rerender(
+      <MemoryRouter initialEntries={['/session/sess-voice-1']}>
+        <Routes>
+          <Route path="/session/:sessionId" element={<InterviewRuntime />} />
+          <Route path="/report/:sessionId" element={<div>Report Page</div>} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('PrepPilot AI')).toBeInTheDocument();
+  });
 });

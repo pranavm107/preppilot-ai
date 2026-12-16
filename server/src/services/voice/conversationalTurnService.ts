@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { db } from '../../config/firebaseAdmin';
-import { Interview, InterviewQuestion } from '../../types/interview';
+import { getStageBudgetsForDuration, Interview, InterviewQuestion } from '../../types/interview';
 import { InterviewSession, InterviewSessionState, SessionAnswer } from '../../types/interviewSession';
 import {
   ConversationPhase,
@@ -9,15 +9,28 @@ import {
   ConversationalTurnRequest,
   ConversationalTurnResponse,
 } from '../../types/conversationalInterview';
+import { VoiceEvent } from '../../types/voice';
 import { getInterviewById } from '../interview/interviewStorageService';
 import { getInterviewSessionById, updateInterviewSession } from '../runtime/sessionStorageService';
 import { getAnswersBySession, saveSessionAnswer } from '../runtime/answerStorageService';
 import { calculateElapsedMs } from '../runtime/sessionTimerService';
+import {
+  advanceStageState,
+  computeTimingSnapshot,
+  evaluateStageTransition,
+  initializeSessionTiming,
+  initializeStageState,
+  pauseTiming,
+  refreshStageElapsed,
+  resolveSessionDurationMs,
+  resumeTiming,
+} from '../runtime/stageTimingService';
 import { logSessionEvent } from '../runtime/eventLogger';
 import { processAdaptiveAnswer } from '../adaptive/adaptiveInterviewService';
 import { initializeMemory, getMemory, updateMemory } from '../adaptive/conversationMemory';
+import { decideNextStageTurn } from '../adaptive/stageDecisionEngine';
 import { generateInterviewReport } from '../report/reportGenerationService';
-import { generateJson } from '../ai/groqClient';
+import { aiGateway } from '../ai/aiGateway';
 import { TTSService } from './ttsService';
 import { getActiveVoiceSession } from '../../controllers/voiceController';
 
@@ -38,6 +51,7 @@ export interface ConversationalTurnDeps {
   initConversationMemory: typeof initializeMemory;
   generateReport: typeof generateInterviewReport;
   synthesizeSpeech: (sessionId: string, text: string) => Promise<Buffer | null>;
+  decideStageTurn?: typeof decideNextStageTurn;
 }
 
 function normalizeQuestionText(text: string): string {
@@ -142,12 +156,19 @@ async function defaultClassifyReadiness(
   }
 
   try {
-    const raw = await generateJson(
-      `Classify the candidate's response to "How are you doing? Are you ready to begin?"
+    const gatewayResult = await aiGateway.executeStructured<{ status?: string; reply?: string }>({
+      task: 'READINESS_CLASSIFICATION',
+      prompt: `Classify the candidate's response to "How are you doing? Are you ready to begin?"
 Candidate said: "${transcript}"
-Return JSON only: { "status": "ready" | "not_ready" | "unclear", "reply": "short natural interviewer response if not ready or unclear" }`
-    );
-    const parsed = JSON.parse(raw) as { status?: string; reply?: string };
+Return JSON only: { "status": "ready" | "not_ready" | "unclear", "reply": "short natural interviewer response if not ready or unclear" }`,
+      validator: (data: any) => {
+        if (!data || typeof data.status !== 'string') {
+          throw new Error('Missing status');
+        }
+        return data as { status?: string; reply?: string };
+      },
+    });
+    const parsed = gatewayResult.data;
     if (parsed.status === 'ready' || parsed.status === 'not_ready' || parsed.status === 'unclear') {
       return { status: parsed.status, reply: parsed.reply };
     }
@@ -235,6 +256,7 @@ async function saveAnswerIdempotent(
     durationMs,
     wordCount: computedWords,
     questionIndex: Math.max(0, session.progress.currentQuestionIndex),
+    ...(session.stageState?.currentStageId ? { stageId: session.stageState.currentStageId } : {}),
     createdAt: end,
     updatedAt: end,
   };
@@ -280,6 +302,8 @@ function buildResponse(
     },
     reportPending: options.reportPending ?? false,
     idempotentReplay: options.idempotentReplay ?? false,
+    ...(session.timing ? { timing: session.timing } : {}),
+    ...(session.stageState ? { stageState: session.stageState } : {}),
     session,
   };
 }
@@ -297,6 +321,7 @@ function appendHistory(
     turnId,
     role,
     phase,
+    ...(state.currentStageId ? { stageId: state.currentStageId } : {}),
     text,
     ...(questionId !== undefined ? { questionId } : {}),
     ...(isFollowUp !== undefined ? { isFollowUp } : {}),
@@ -328,10 +353,19 @@ export async function processConversationalTurn(
     throw new Error('INTERVIEW_NOT_FOUND');
   }
 
-  const now = new Date().toISOString();
-  const turnId = request.turnId || `turn_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+  const turnId = request.turnId || `turn_${nowMs}_${crypto.randomUUID().slice(0, 6)}`;
+  const stagePlan =
+    session.stagePlan ||
+    interview.stagePlan ||
+    getStageBudgetsForDuration(interview.settings?.durationMinutes || (interview as any).duration);
+  const targetDurationMs = resolveSessionDurationMs(session, interview);
+  const activeVoice = getActiveVoiceSession(sessionId);
+
   let state: ConversationState = session.conversationState || {
     phase: 'PREPARING',
+    currentStageId: stagePlan[0]?.stageId || 'WELCOME_INTRO',
     currentQuestionId: null,
     currentQuestionText: null,
     currentQuestionIsFollowUp: false,
@@ -341,6 +375,35 @@ export async function processConversationalTurn(
     history: [],
     updatedAt: now,
   };
+
+  if (!session.timing) {
+    session.timing = initializeSessionTiming(targetDurationMs, nowMs);
+  } else if (request.action !== 'PAUSE' && request.action !== 'RESUME') {
+    session.timing = computeTimingSnapshot(
+      session.timing,
+      state.phase === 'PAUSED' || session.state === InterviewSessionState.PAUSED,
+      nowMs
+    );
+  }
+
+  if (!session.stageState) {
+    session.stageState = initializeStageState(stagePlan, nowMs);
+  } else {
+    session.stageState = refreshStageElapsed(session.stageState, nowMs);
+  }
+  state.currentStageId = session.stageState.currentStageId;
+
+  if (
+    session.timing.remainingMs <= session.timing.wrapUpThresholdMs &&
+    !session.timing.wrapUpTriggeredAt &&
+    state.phase !== 'COMPLETED'
+  ) {
+    session.timing.wrapUpTriggeredAt = now;
+    activeVoice?.emit(VoiceEvent.TIME_WARNING, {
+      remainingMs: session.timing.remainingMs,
+      message: 'Approaching the end of the interview — wrapping up shortly.',
+    });
+  }
 
   // Idempotent replay check for duplicate turnId (except REPEAT)
   if (
@@ -363,6 +426,7 @@ export async function processConversationalTurn(
   // Handle PAUSE
   if (request.action === 'PAUSE') {
     if (state.phase !== 'PAUSED' && state.phase !== 'COMPLETED') {
+      session.timing = pauseTiming(session.timing, nowMs);
       state.previousPhase = state.phase;
       state.phase = 'PAUSED';
       state.updatedAt = now;
@@ -372,9 +436,12 @@ export async function processConversationalTurn(
       session.updatedAt = now;
       await deps.updateSession(sessionId, {
         state: session.state,
+        timing: session.timing,
+        stageState: session.stageState,
         conversationState: state,
         updatedAt: now,
       });
+      activeVoice?.emit(VoiceEvent.SESSION_PAUSED, { timing: session.timing });
     }
     return buildResponse(session, state, interview, { audioBase64: null, ttsAvailable: false });
   }
@@ -382,6 +449,7 @@ export async function processConversationalTurn(
   // Handle RESUME
   if (request.action === 'RESUME') {
     if (state.phase === 'PAUSED') {
+      session.timing = resumeTiming(session.timing, nowMs);
       state.phase = state.previousPhase || 'NEXT_QUESTION';
       delete state.previousPhase;
       state.updatedAt = now;
@@ -391,9 +459,12 @@ export async function processConversationalTurn(
       session.updatedAt = now;
       await deps.updateSession(sessionId, {
         state: session.state,
+        timing: session.timing,
+        stageState: session.stageState,
         conversationState: state,
         updatedAt: now,
       });
+      activeVoice?.emit(VoiceEvent.SESSION_RESUMED, { timing: session.timing });
     }
     const tts = await safeSynthesize(deps, sessionId, state.lastAiText);
     return buildResponse(session, state, interview, tts);
@@ -426,12 +497,19 @@ export async function processConversationalTurn(
 
     session.state = InterviewSessionState.STARTED;
     session.startedAt = session.startedAt || now;
+    session.timing = initializeSessionTiming(targetDurationMs, nowMs);
+    session.stageState = initializeStageState(stagePlan, nowMs);
+    session.stagePlan = stagePlan;
+    state.currentStageId = session.stageState.currentStageId;
     session.conversationState = state;
     session.updatedAt = now;
 
     await deps.updateSession(sessionId, {
       state: session.state,
       startedAt: session.startedAt,
+      timing: session.timing,
+      stageState: session.stageState,
+      stagePlan: session.stagePlan,
       conversationState: state,
       updatedAt: now,
     });
@@ -465,9 +543,12 @@ export async function processConversationalTurn(
         completedAt: session.completedAt,
         progress: session.progress,
         metrics: session.metrics,
+        timing: session.timing,
+        stageState: session.stageState,
         conversationState: state,
         updatedAt: now,
       });
+      activeVoice?.emit(VoiceEvent.INTERVIEW_COMPLETED, { sessionId });
     }
 
     let reportPending = false;
@@ -579,6 +660,19 @@ export async function processConversationalTurn(
     const qIdx = nextIdx;
     const aiText = `Thank you for sharing your background. Let's dive into our first question. ${nextQ.question}`;
 
+    // Advance stage from WELCOME_INTRO -> RESUME_DEEP_DIVE
+    if (session.stageState && session.stageState.currentStageId === 'WELCOME_INTRO' && stagePlan.length > 1) {
+      session.stageState = advanceStageState(
+        session.stageState,
+        stagePlan,
+        stagePlan[1].stageId,
+        'EVIDENCE_MET',
+        nowMs
+      );
+      state.currentStageId = session.stageState.currentStageId;
+      activeVoice?.emit(VoiceEvent.STAGE_CHANGED, { stageState: session.stageState });
+    }
+
     state.phase = 'NEXT_QUESTION';
     state.currentQuestionId = nextQId;
     state.currentQuestionText = nextQ.question;
@@ -596,6 +690,8 @@ export async function processConversationalTurn(
     await deps.updateSession(sessionId, {
       progress: session.progress,
       metrics: session.metrics,
+      timing: session.timing,
+      stageState: session.stageState,
       conversationState: state,
       updatedAt: now,
     });
@@ -682,6 +778,8 @@ export async function processConversationalTurn(
     session.updatedAt = now;
     await deps.updateSession(sessionId, {
       metrics: session.metrics,
+      timing: session.timing,
+      stageState: session.stageState,
       conversationState: state,
       updatedAt: now,
     });
@@ -690,8 +788,102 @@ export async function processConversationalTurn(
     return buildResponse(session, state, interview, tts);
   }
 
-  // Advance to next unasked generated question
+  // Evaluate soft stage transition & progressive stage questioning
+  const turnCountInStage = state.history.filter(
+    (h) => h.role === 'candidate' && h.stageId === session.stageState?.currentStageId
+  ).length;
+  const stageTransition = evaluateStageTransition({
+    stageState: session.stageState,
+    stagePlan,
+    timing: session.timing,
+    turnCountInStage,
+    nowMs,
+  });
+
+  if (stageTransition.shouldTransition && stageTransition.nextStageId) {
+    session.stageState = advanceStageState(
+      session.stageState,
+      stagePlan,
+      stageTransition.nextStageId,
+      stageTransition.reason || 'TIME_BUDGET_SOFT_CAP',
+      nowMs
+    );
+    state.currentStageId = session.stageState.currentStageId;
+    activeVoice?.emit(VoiceEvent.STAGE_CHANGED, {
+      stageState: session.stageState,
+      skippedStages: stageTransition.skippedStages,
+    });
+  }
+
   const nextEntry = remainingEntries[0];
+  const isStagePlanned = Boolean(interview.stagePlan || deps.decideStageTurn);
+  const shouldGenerateProgressive =
+    isStagePlanned &&
+    (stageTransition.shouldTransition ||
+      (!nextEntry &&
+        session.stageState.currentStageId !== 'CANDIDATE_QA_OUTRO' &&
+        session.timing.remainingMs > session.timing.wrapUpThresholdMs));
+
+  if (shouldGenerateProgressive) {
+    const decideFn = deps.decideStageTurn || decideNextStageTurn;
+    const decision = await decideFn({
+      userId,
+      targetRole: interview.role,
+      targetCompany: interview.company,
+      experienceLevel: interview.settings?.candidateExperienceLevel || 'Mid',
+      jobDescription: interview.settings?.jobDescription || null,
+      resumeSummary,
+      currentStageId: session.stageState.currentStageId,
+      nextStageId: stageTransition.nextStageId,
+      shouldTransitionStage: stageTransition.shouldTransition,
+      remainingTimeMs: session.timing.remainingMs,
+      currentQuestionText: activeQText,
+      candidateAnswer: transcript,
+      followUpCountForCurrentQuestion: state.followUpCountForCurrentQuestion,
+      maxFollowUpsPerQuestion: MAX_FOLLOW_UPS_PER_QUESTION,
+      recentHistory: state.history,
+      seedQuestionFallback: nextEntry?.q.question || null,
+      askedTexts: [
+        ...state.history.filter((h) => h.role === 'ai').map((h) => h.text),
+        ...interview.questions
+          .filter((q, idx) => state.askedQuestionIds.includes(getQuestionId(q, idx)))
+          .map((q) => q.question),
+      ],
+    });
+
+    const progId = nextEntry && decision.usedFallback
+      ? nextEntry.id
+      : `q_stage_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
+    state.phase = 'NEXT_QUESTION';
+    state.currentQuestionId = progId;
+    state.currentQuestionText = decision.questionOnly;
+    state.currentQuestionIsFollowUp = false;
+    state.askedQuestionIds = Array.from(new Set([...state.askedQuestionIds, progId]));
+    state.followUpCountForCurrentQuestion = 0;
+    state.lastAiText = decision.spokenResponse;
+    state.lastProcessedTurnId = turnId;
+    state.updatedAt = now;
+    appendHistory(state, 'ai', 'NEXT_QUESTION', decision.spokenResponse, turnId, progId, false);
+
+    if (nextEntry && decision.usedFallback) {
+      session.progress.currentQuestionIndex = nextEntry.idx;
+    }
+    session.conversationState = state;
+    session.updatedAt = now;
+    await deps.updateSession(sessionId, {
+      progress: session.progress,
+      metrics: session.metrics,
+      timing: session.timing,
+      stageState: session.stageState,
+      conversationState: state,
+      updatedAt: now,
+    });
+
+    const tts = await safeSynthesize(deps, sessionId, decision.spokenResponse);
+    return buildResponse(session, state, interview, tts);
+  }
+
+  // Advance to next unasked generated question
   if (nextEntry) {
     const nextQ = nextEntry.q;
     const nextIdx = nextEntry.idx;
@@ -715,6 +907,8 @@ export async function processConversationalTurn(
     await deps.updateSession(sessionId, {
       progress: session.progress,
       metrics: session.metrics,
+      timing: session.timing,
+      stageState: session.stageState,
       conversationState: state,
       updatedAt: now,
     });
@@ -748,9 +942,12 @@ export async function processConversationalTurn(
     completedAt: session.completedAt,
     progress: session.progress,
     metrics: session.metrics,
+    timing: session.timing,
+    stageState: session.stageState,
     conversationState: state,
     updatedAt: now,
   });
+  activeVoice?.emit(VoiceEvent.INTERVIEW_COMPLETED, { sessionId });
   await logSessionEvent(sessionId, 'Voice Interview Completed').catch(() => {});
 
   let reportPending = false;

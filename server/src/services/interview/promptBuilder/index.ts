@@ -28,5 +28,9 @@ export const buildFinalPrompt = (
     buildSchemaPrompt(title, blueprint.duration, settings.interviewType)
   ];
 
+  if (settings.jobDescription && settings.jobDescription.trim()) {
+    parts.push(`JOB DESCRIPTION CONTEXT:\n${settings.jobDescription.trim().slice(0, 3000)}`);
+  }
+
   return parts.join("\n\n");
 };

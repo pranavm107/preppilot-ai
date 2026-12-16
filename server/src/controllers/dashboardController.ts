@@ -1,13 +1,31 @@
 import { Request, Response } from 'express';
+import { getAuth } from '@clerk/express';
 import { getDashboardMetadata } from '../services/dashboard/dashboardService';
 
 export const getDashboardState = async (req: Request, res: Response) => {
+  let authUserId: string | null = null;
   try {
-    const { userId } = req.params;
+    authUserId = getAuth(req)?.userId ?? null;
+  } catch {
+    authUserId = null;
+  }
+  if (!authUserId) {
+    const authReq = req as any;
+    authUserId = (typeof authReq.auth === 'function' ? authReq.auth()?.userId : authReq.auth?.userId) ?? null;
+  }
 
-    if (!userId) {
-      return res.status(400).json({ error: 'Missing userId parameter' });
-    }
+  const { userId } = req.params;
+  if (!authUserId) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  if (!userId) {
+    return res.status(400).json({ error: 'Missing userId parameter' });
+  }
+  if (authUserId !== userId) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
+
+  try {
 
     const metadata = await getDashboardMetadata(userId as string);
     

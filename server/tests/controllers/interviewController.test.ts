@@ -272,7 +272,9 @@ describe('interviewController', () => {
       const { getInterviewById } = await import('../../src/services/interview/interviewStorageService');
       vi.mocked(getInterviewById).mockResolvedValue(mockInterview as any);
 
-      const response = await request(app).get('/api/interviews/mcq-123');
+      const response = await request(app)
+        .get('/api/interviews/mcq-123')
+        .set('Authorization', 'Bearer valid-token');
 
       expect(response.status).toBe(200);
       expect(response.body.questions[0].correctOptionId).toBeUndefined();
@@ -290,7 +292,9 @@ describe('interviewController', () => {
       const { getInterviewById } = await import('../../src/services/interview/interviewStorageService');
       vi.mocked(getInterviewById).mockResolvedValue(mockInterview as any);
 
-      const response = await request(app).get('/api/interviews/tech-123');
+      const response = await request(app)
+        .get('/api/interviews/tech-123')
+        .set('Authorization', 'Bearer valid-token');
 
       expect(response.status).toBe(200);
       expect(response.body.questions[0].expectedAnswer).toBeDefined();
@@ -311,7 +315,9 @@ describe('interviewController', () => {
         questions: [{ id: 'q1', correctOptionId: 'B', explanation: 'exp' }]
       } as any);
 
-      const response = await request(app).post('/api/interviews/mcq-123/regenerate');
+      const response = await request(app)
+        .post('/api/interviews/mcq-123/regenerate')
+        .set('Authorization', 'Bearer valid-token');
 
       expect(response.status).toBe(201);
       expect(response.body.interview.questions[0].correctOptionId).toBeUndefined();
