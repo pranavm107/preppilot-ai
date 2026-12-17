@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useAuth } from '@clerk/clerk-react';
 import { fetchUserSettings, updateUserSettings } from '../services/settingsService';
 import type {
@@ -48,18 +48,28 @@ export const useSettings = (): UseSettingsReturn => {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const loadSettings = useCallback(async (signal?: AbortSignal) => {
     try {
-      setLoading(true);
-      setError(null);
+      if (isMountedRef.current && typeof window !== 'undefined') {
+        setLoading(true);
+        setError(null);
+      }
       const token = await getToken();
       if (!token) {
         throw new Error('Not authenticated');
       }
 
       const data = await fetchUserSettings(token, signal);
-      if (!signal?.aborted) {
+      if (!signal?.aborted && isMountedRef.current && typeof window !== 'undefined') {
         setOriginalSettings(data);
         setSettings(data);
         if (data.appearance?.theme) {
@@ -67,12 +77,12 @@ export const useSettings = (): UseSettingsReturn => {
         }
       }
     } catch (err: any) {
-      if (!signal?.aborted) {
+      if (!signal?.aborted && isMountedRef.current && typeof window !== 'undefined') {
         console.error('[useSettings] Failed to load settings:', err);
         setError(err.message || 'Failed to load preferences');
       }
     } finally {
-      if (!signal?.aborted) {
+      if (!signal?.aborted && isMountedRef.current && typeof window !== 'undefined') {
         setLoading(false);
       }
     }

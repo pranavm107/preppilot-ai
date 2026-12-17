@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import CodingWorkspace from '../../pages/CodingWorkspace';
 import { codingFrontendService } from '../../services/codingFrontendService';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
@@ -44,6 +44,10 @@ describe('CodingWorkspace Accessibility', () => {
       difficulty: 'EASY',
       slug: 'a11y-test'
     } as any);
+  });
+
+  afterEach(() => {
+    cleanup();
   });
 
   const renderWorkspace = () => {

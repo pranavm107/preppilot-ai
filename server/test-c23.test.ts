@@ -1,4 +1,148 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+
+const { store, mockDb } = vi.hoisted(() => {
+  type DocData = Record<string, any>;
+  const store: Record<string, Record<string, DocData>> = {};
+  let autoId = 0;
+
+  const col = (name: string) => {
+    if (!store[name]) store[name] = {};
+    return store[name];
+  };
+
+  const toFirestoreOutput = (val: any): any => {
+    if (val instanceof Date) {
+      return {
+        toDate: () => val,
+        toMillis: () => val.getTime(),
+        seconds: Math.floor(val.getTime() / 1000),
+      };
+    }
+    if (Array.isArray(val)) return val.map(toFirestoreOutput);
+    if (val && typeof val === 'object') {
+      const out: Record<string, any> = {};
+      for (const [k, v] of Object.entries(val)) {
+        out[k] = toFirestoreOutput(v);
+      }
+      return out;
+    }
+    return val;
+  };
+
+  function makeDocRef(collectionName: string, id: string) {
+    return {
+      id,
+      __collection: collectionName,
+      get: async () => {
+        const data = col(collectionName)[id];
+        return {
+          id,
+          exists: data !== undefined,
+          data: () => (data ? toFirestoreOutput(data) : undefined),
+          ref: makeDocRef(collectionName, id),
+        };
+      },
+      set: async (data: DocData) => {
+        col(collectionName)[id] = { ...data };
+      },
+      update: async (data: DocData) => {
+        if (col(collectionName)[id]) {
+          col(collectionName)[id] = { ...col(collectionName)[id], ...data };
+        }
+      },
+      delete: async () => {
+        delete col(collectionName)[id];
+      },
+    };
+  }
+
+  const makeQuery = (
+    collectionName: string,
+    filters: Array<{ field: string; op: string; value: any }> = []
+  ) => {
+    const query: any = {
+      where: (field: string, op: string, value: any) =>
+        makeQuery(collectionName, [...filters, { field, op, value }]),
+      select: () => query,
+      orderBy: () => query,
+      limit: () => query,
+      get: async () => {
+        const entries = Object.entries(col(collectionName)).filter(([, doc]) =>
+          filters.every(({ field, op, value }) => {
+            if (op === '==') return doc[field] === value;
+            if (op === 'in' && Array.isArray(value)) return value.includes(doc[field]);
+            return true;
+          })
+        );
+        return {
+          empty: entries.length === 0,
+          size: entries.length,
+          docs: entries.map(([id, data]) => ({
+            id,
+            exists: true,
+            data: () => toFirestoreOutput(data),
+            ref: makeDocRef(collectionName, id),
+          })),
+        };
+      },
+    };
+    return query;
+  };
+
+  let txQueue = Promise.resolve();
+
+  const mockDb = {
+    collection: (name: string) => ({
+      ...makeQuery(name),
+      doc: (id?: string) => makeDocRef(name, id || `auto_${++autoId}`),
+      add: async (data: DocData) => {
+        const id = `auto_${++autoId}`;
+        col(name)[id] = { ...data };
+        return makeDocRef(name, id);
+      },
+    }),
+    batch: () => {
+      const ops: Array<() => Promise<void>> = [];
+      return {
+        delete: (ref: any) => {
+          ops.push(() => ref.delete());
+        },
+        update: (ref: any, data: DocData) => {
+          ops.push(() => ref.update(data));
+        },
+        set: (ref: any, data: DocData) => {
+          ops.push(() => ref.set(data));
+        },
+        commit: async () => {
+          for (const op of ops) await op();
+        },
+      };
+    },
+    runTransaction: async <T>(fn: (tx: any) => Promise<T>): Promise<T> => {
+      const run = async () => {
+        const tx = {
+          get: (ref: any) => ref.get(),
+          set: (ref: any, data: DocData) => ref.set(data),
+          update: (ref: any, data: DocData) => ref.update(data),
+        };
+        return fn(tx);
+      };
+      const result = txQueue.then(run, run);
+      txQueue = result.then(
+        () => undefined,
+        () => undefined
+      );
+      return result;
+    },
+  };
+
+  return { store, mockDb };
+});
+
+vi.mock('./src/config/firebaseAdmin', () => ({
+  db: mockDb,
+}));
+
 import { db } from './src/config/firebaseAdmin';
 import { codingDashboardService } from './src/services/coding/codingDashboardService';
 import { codingAnalyticsService } from './src/services/coding/codingAnalyticsService';
@@ -8,14 +152,7 @@ describe('C23 Smart Daily Assignment Tests', () => {
   const timezone = 'UTC';
 
   beforeEach(async () => {
-    // Clear submissions and assignments for the test user
-    const existingSubmissions = await db.collection('codingSubmissions').where('userId', '==', userId).get();
-    const existingAssignments = await db.collection('codingDailyAssignments').where('userId', '==', userId).get();
-    
-    const batch = db.batch();
-    existingSubmissions.docs.forEach(doc => batch.delete(doc.ref));
-    existingAssignments.docs.forEach(doc => batch.delete(doc.ref));
-    await batch.commit();
+    Object.keys(store).forEach((k) => delete store[k]);
 
     // Setup active problems
     await db.collection('codingProblems').doc('c23-easy-1').set({
