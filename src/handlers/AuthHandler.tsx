@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useUser } from '@clerk/clerk-react';
+import { useAuth, useUser } from '@clerk/clerk-react';
+import { signInWithCustomToken, signOut } from 'firebase/auth';
+import { auth } from '../config/firebase.config';
+import { API_BASE_URL } from '../config/api';
 import { syncUser } from '../services/userService';
 
 interface AuthHandlerProps {
@@ -8,31 +11,56 @@ interface AuthHandlerProps {
 
 const AuthHandler: React.FC<AuthHandlerProps> = ({ children }) => {
   const { isLoaded, isSignedIn, user } = useUser();
+  const { getToken } = useAuth();
   const [isProcessing, setIsProcessing] = useState(false);
   const hasCheckedRef = useRef<string | null>(null);
 
   useEffect(() => {
+    if (isLoaded && !isSignedIn && auth.currentUser) {
+      signOut(auth).catch((err) => {
+        console.warn('Error signing out of Firebase Auth:', err);
+      });
+      hasCheckedRef.current = null;
+      return;
+    }
 
     const handleSync = async () => {
-      // Wait until Clerk finishes loading and check if user is signed in
       if (!isLoaded || !isSignedIn || !user) return;
-      
-      // Prevent duplicate execution for the same user during the session
       if (hasCheckedRef.current === user.id) return;
 
       setIsProcessing(true);
       try {
-        // Mark this user as checked immediately to prevent race conditions
         hasCheckedRef.current = user.id;
 
-        // Delegate all Firestore logic to our dedicated user service with a 2-second timeout
+        // Bridge Clerk identity to Firebase Auth so strict Firestore security rules can verify request.auth.uid
+        if (auth.currentUser?.uid !== user.id) {
+          try {
+            const clerkToken = await getToken();
+            if (clerkToken) {
+              const res = await fetch(`${API_BASE_URL}/api/auth/firebase-token`, {
+                method: 'POST',
+                headers: {
+                  Authorization: `Bearer ${clerkToken}`,
+                },
+              });
+              if (res.ok) {
+                const data = (await res.json()) as { token?: string };
+                if (data.token) {
+                  await signInWithCustomToken(auth, data.token);
+                }
+              }
+            }
+          } catch (firebaseAuthError) {
+            console.warn('Firebase custom token sign-in skipped:', firebaseAuthError);
+          }
+        }
+
         await Promise.race([
           syncUser(user),
-          new Promise((resolve) => setTimeout(resolve, 2000))
+          new Promise((resolve) => setTimeout(resolve, 2000)),
         ]);
       } catch (error) {
         console.error('Error syncing user to Firestore:', error);
-        // Reset the ref so we can try again if it failed
         hasCheckedRef.current = null;
       } finally {
         setIsProcessing(false);
@@ -40,10 +68,8 @@ const AuthHandler: React.FC<AuthHandlerProps> = ({ children }) => {
     };
 
     handleSync();
-  }, [isLoaded, isSignedIn, user]);
+  }, [isLoaded, isSignedIn, user, getToken]);
 
-  // Create a loading state while the user document is being checked.
-  // We also show loading if Clerk is still loading to prevent flickering.
   if (!isLoaded || isProcessing) {
     return (
       <div className="flex items-center justify-center min-h-screen bg-slate-50">
@@ -55,7 +81,6 @@ const AuthHandler: React.FC<AuthHandlerProps> = ({ children }) => {
     );
   }
 
-  // When finished processing and synced with the database, render the protected children.
   return <>{children}</>;
 };
 
