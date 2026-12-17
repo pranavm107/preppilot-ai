@@ -3,7 +3,17 @@ import { Duplex } from 'stream';
 import { WebSocketServer } from 'ws';
 import { logger } from '../utils/logger';
 import { authenticateWsUpgrade, AuthenticatedIncomingMessage } from './wsAuth';
+import { parseAllowedOrigins } from '../config/cors';
 import type { WsEndpoint } from '../services/voice/wsTicketService';
+
+export function isAllowedWsOrigin(originHeader?: string): boolean {
+  if (!originHeader) {
+    // Non-browser / server-to-server / test clients without Origin header
+    return true;
+  }
+  const allowedOrigins = parseAllowedOrigins(process.env.ALLOWED_ORIGINS);
+  return allowedOrigins.includes(originHeader);
+}
 
 export interface WebSocketUpgradeRoutes {
   voiceWs: WebSocketServer;
@@ -162,6 +172,13 @@ export function handleUpgradeRouting(
     });
   };
   socket.on('error', onSocketError);
+
+  const originHeader = typeof request.headers?.origin === 'string' ? request.headers.origin : undefined;
+  if (!isAllowedWsOrigin(originHeader)) {
+    socket.removeListener('error', onSocketError);
+    abortUpgrade(socket, 403, 'Forbidden');
+    return;
+  }
 
   const pathname = extractPathname(request.url);
 

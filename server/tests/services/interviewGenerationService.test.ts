@@ -83,7 +83,15 @@ describe('generateInterview (MCQ)', () => {
       ]
     };
 
-    vi.spyOn(groqClient, 'generateJson').mockResolvedValueOnce(JSON.stringify(mockAiResponse));
+    vi.spyOn(groqClient, 'generateJson')
+      .mockResolvedValueOnce(JSON.stringify(mockAiResponse))
+      .mockResolvedValueOnce(JSON.stringify({
+        questions: [
+          { index: 0, valid: true, severity: 'LOW' },
+          { index: 1, valid: true, severity: 'LOW' },
+          { index: 2, valid: true, severity: 'LOW' },
+        ]
+      }));
 
     const settings: any = {
       durationMinutes: 45,
@@ -120,7 +128,15 @@ describe('generateInterview (MCQ)', () => {
       ]
     };
 
-    vi.spyOn(groqClient, 'generateJson').mockResolvedValueOnce(JSON.stringify(mockAiResponse));
+    vi.spyOn(groqClient, 'generateJson')
+      .mockResolvedValueOnce(JSON.stringify(mockAiResponse))
+      .mockResolvedValueOnce(JSON.stringify({
+        questions: [
+          { index: 0, valid: true, severity: 'LOW' },
+          { index: 1, valid: true, severity: 'LOW' },
+          { index: 2, valid: true, severity: 'LOW' },
+        ]
+      }));
 
     const settings: any = {
       durationMinutes: 45,

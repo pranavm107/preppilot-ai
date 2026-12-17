@@ -1,9 +1,17 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 
 export type WebcamState = 'ready' | 'camera_on' | 'recording' | 'paused' | 'error';
+export type CameraPreviewStatus = 'off' | 'permission_denied' | 'unavailable' | 'preview';
 
-export const useWebcam = () => {
+export interface UseWebcamOptions {
+  /** Must remain false during voice-first interviews so useVoiceInterview owns the mic. */
+  audio?: boolean;
+}
+
+export const useWebcam = (options: UseWebcamOptions = {}) => {
+  const captureAudio = options.audio ?? false;
   const [webcamState, setWebcamState] = useState<WebcamState>('ready');
+  const [cameraStatus, setCameraStatus] = useState<CameraPreviewStatus>('off');
   const [isCameraEnabled, setIsCameraEnabled] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -18,7 +26,12 @@ export const useWebcam = () => {
   const stopAllTracks = useCallback(() => {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => {
-        track.stop();
+        try {
+          track.onended = null;
+          track.stop();
+        } catch {
+          // Ignore track stop errors during cleanup
+        }
       });
       streamRef.current = null;
     }
@@ -30,16 +43,39 @@ export const useWebcam = () => {
     }
   }, []);
 
-  const startCamera = async () => {
+  const startCamera = useCallback(async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError('Camera is not supported in this browser');
+      setCameraStatus('unavailable');
+      setWebcamState('error');
+      return;
+    }
+
+    stopAllTracks();
+
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           width: { ideal: 1280 },
           height: { ideal: 720 },
-          facingMode: 'user'
+          facingMode: 'user',
         },
-        audio: true
+        audio: captureAudio,
       });
+
+      const videoTrack = stream.getVideoTracks()[0];
+      if (videoTrack) {
+        videoTrack.onended = () => {
+          stopAllTracks();
+          if (videoRef.current) {
+            videoRef.current.srcObject = null;
+          }
+          setIsCameraEnabled(false);
+          setCameraStatus('unavailable');
+          setWebcamState('error');
+          setError('Camera disconnected');
+        };
+      }
 
       streamRef.current = stream;
       if (videoRef.current) {
@@ -48,17 +84,29 @@ export const useWebcam = () => {
       }
 
       setIsCameraEnabled(true);
+      setCameraStatus('preview');
       setWebcamState('camera_on');
       setError(null);
     } catch (err: any) {
-      if (err.name === 'NotAllowedError') {
+      const errName = err?.name || '';
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
         setError('Camera permission denied');
+        setCameraStatus('permission_denied');
+      } else if (
+        errName === 'NotFoundError' ||
+        errName === 'OverconstrainedError' ||
+        errName === 'NotReadableError'
+      ) {
+        setError('Camera device unavailable');
+        setCameraStatus('unavailable');
       } else {
-        setError('Failed to access camera: ' + err.message);
+        setError('Failed to access camera: ' + (err?.message || 'Unknown error'));
+        setCameraStatus('unavailable');
       }
+      setIsCameraEnabled(false);
       setWebcamState('error');
     }
-  };
+  }, [captureAudio, stopAllTracks]);
 
   const stopCamera = useCallback(() => {
     stopMediaRecorder();
@@ -67,8 +115,28 @@ export const useWebcam = () => {
       videoRef.current.srcObject = null;
     }
     setIsCameraEnabled(false);
+    setCameraStatus('off');
     setWebcamState('ready');
+    setError(null);
   }, [stopMediaRecorder, stopAllTracks]);
+
+  const toggleCamera = useCallback(async () => {
+    if (isCameraEnabled) {
+      stopCamera();
+    } else {
+      await startCamera();
+    }
+  }, [isCameraEnabled, stopCamera, startCamera]);
+
+  // Attach active MediaStream whenever the <video> element mounts or changes
+  useEffect(() => {
+    if (isCameraEnabled && streamRef.current && videoRef.current) {
+      if (videoRef.current.srcObject !== streamRef.current) {
+        videoRef.current.srcObject = streamRef.current;
+        videoRef.current.muted = true;
+      }
+    }
+  }, [isCameraEnabled, cameraStatus]);
 
   const toggleMute = () => {
     if (streamRef.current) {
@@ -142,6 +210,7 @@ export const useWebcam = () => {
   return {
     videoRef,
     webcamState,
+    cameraStatus,
     isCameraEnabled,
     isMuted,
     isRecording: webcamState === 'recording',
@@ -151,6 +220,7 @@ export const useWebcam = () => {
     videoUrl,
     startCamera,
     stopCamera,
+    toggleCamera,
     toggleMute,
     startRecording,
     pauseRecording,

@@ -10,9 +10,10 @@ import { ATSReadiness } from '../components/report/ATSReadiness';
 import { HiringRecommendation } from '../components/report/HiringRecommendation';
 import { SkillMatrix } from '../components/report/SkillMatrix';
 import { InterviewTimeline } from '../components/report/InterviewTimeline';
+import { CompetencyStageBreakdown } from '../components/report/CompetencyStageBreakdown';
 import { PageHeader } from '../components/dashboard/PageHeader';
 import { AppBreadcrumb } from '../components/dashboard/AppBreadcrumb';
-import { FileText, Loader2, ArrowLeft, Download } from 'lucide-react';
+import { FileText, Loader2, Download } from 'lucide-react';
 
 const InterviewReportPage: React.FC = () => {
   const { sessionId } = useParams<{ sessionId: string }>();
@@ -95,6 +96,14 @@ const InterviewReportPage: React.FC = () => {
         )}
 
         <OverallScore evaluation={report.overallEvaluation} />
+
+        {(report.competencyBreakdown?.length || report.stageEvaluations?.length) ? (
+          <CompetencyStageBreakdown
+            durationMinutes={report.durationMinutes}
+            competencies={report.competencyBreakdown}
+            stages={report.stageEvaluations}
+          />
+        ) : null}
 
         {report.speechSummary && (
           <SpeechSummaryReport summary={report.speechSummary} />

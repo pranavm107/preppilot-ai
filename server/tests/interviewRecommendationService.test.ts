@@ -1,14 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { getSuggestedInterview } from '../../src/services/interviewRecommendationService';
-import * as dashboardService from '../../src/services/dashboard/dashboardService';
-import * as aiService from '../../src/services/interviewRecommendationAIService';
-import * as logger from '../../src/utils/logger';
+import { getSuggestedInterview } from '../src/services/interviewRecommendationService';
+import * as dashboardService from '../src/services/dashboard/dashboardService';
+import * as aiService from '../src/services/interviewRecommendationAIService';
+import * as logger from '../src/utils/logger';
 
 // Mock dependencies
-vi.mock('../../src/services/dashboard/dashboardService');
-vi.mock('../../src/services/interviewRecommendationAIService');
-vi.mock('../../src/utils/logger');
-vi.mock('../../src/config/firebaseAdmin', () => ({
+vi.mock('../src/services/dashboard/dashboardService');
+vi.mock('../src/services/interviewRecommendationAIService');
+vi.mock('../src/utils/logger');
+vi.mock('../src/config/firebaseAdmin', () => ({
   db: {} // Mock db existence to pass `if (!db)`
 }));
 

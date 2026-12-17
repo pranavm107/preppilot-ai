@@ -6,7 +6,7 @@ import {
   CandidateProject,
   CandidateSkill
 } from '../../types/conversationMemory';
-import { generateText } from '../ai/groqClient';
+import { aiGateway } from '../ai/aiGateway';
 import crypto from 'crypto';
 
 export const initializeMemory = async (sessionId: string, initialTopics: string[] = [], profile?: { targetRole?: string, level?: string }): Promise<ConversationMemory> => {
@@ -71,10 +71,17 @@ If no entities of a specific type are found, return an empty array for that fiel
 `;
 
   try {
-    let text = await generateText(prompt);
-    text = text.replace(/```json/g, '').replace(/```/g, '').trim();
-    const parsed = JSON.parse(text);
-    return parsed as MemoryUpdate;
+    const gatewayResult = await aiGateway.executeStructured<MemoryUpdate>({
+      task: 'CONVERSATION_MEMORY_EXTRACTION',
+      prompt,
+      validator: (data: any) => {
+        if (!data || typeof data !== 'object') {
+          throw new Error('Invalid memory update object');
+        }
+        return data as MemoryUpdate;
+      },
+    });
+    return gatewayResult.data;
   } catch (error) {
     console.error('Extraction failed, returning empty update', error);
     return {};

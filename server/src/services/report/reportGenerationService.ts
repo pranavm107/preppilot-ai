@@ -10,6 +10,7 @@ import { saveReport, getReportBySessionId } from "./reportStorageService";
 import { generateReportSummaryAndVerdict } from "./aiSummaryService";
 import { getSessionTimeline } from "../runtime/eventLogger";
 import { SpeechSummary } from "../../types/speech";
+import { buildStageAndCompetencyEvaluations } from "./competencyEvaluationService";
 
 const inFlightReports = new Map<string, Promise<InterviewReport>>();
 
@@ -148,6 +149,15 @@ export const generateInterviewReport = async (
   }
 
   // 11. Assemble Report
+  const { durationMinutes, stageEvaluations, competencyBreakdown } =
+    buildStageAndCompetencyEvaluations({
+      session,
+      interview,
+      allQuestions,
+      questionEvaluations,
+      answers,
+    });
+
   const reportId = `rep_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
   
   const report: InterviewReport = validateAndNormalizeReportConsistency(
@@ -158,6 +168,9 @@ export const generateInterviewReport = async (
       userId: session.userId,
       generatedAt: new Date().toISOString(),
       evidenceSummary,
+      durationMinutes,
+      stageEvaluations,
+      competencyBreakdown,
 
       overallEvaluation: scores.overallEvaluation,
       technicalEvaluation: scores.technicalEvaluation,
@@ -278,9 +291,17 @@ export function validateAndNormalizeReportConsistency(
     };
   }
 
+  const normalizedCompetencies = (report.competencyBreakdown || []).map((comp) => {
+    if (comp.status === 'NOT_ASSESSED' || comp.status === 'INSUFFICIENT_EVIDENCE') {
+      return { ...comp, score: null };
+    }
+    return comp;
+  });
+
   return {
     ...report,
     evidenceSummary,
+    ...(report.competencyBreakdown ? { competencyBreakdown: normalizedCompetencies } : {}),
     skillsAnalysis: normalizedSkills,
     hiringRecommendation: normalizedHiring,
     strengths: evidenceSummary.level === 'INSUFFICIENT_EVIDENCE' ? [] : report.strengths,

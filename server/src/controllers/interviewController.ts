@@ -2,6 +2,11 @@ import { Request, Response } from 'express';
 import { generateInterview } from '../services/interview/interviewGenerationService';
 import { saveInterview, getInterviewById, deleteInterview } from '../services/interview/interviewStorageService';
 import { InterviewSettings } from '../types/interview';
+import {
+  getDefaultSeedQuestionCount,
+  InterviewConfigValidationError,
+  resolveInterviewConfiguration,
+} from '../services/interview/interviewConfigValidator';
 import { generateQuestions } from '../services/interviewQuestionService';
 import { getSuggestedInterview } from '../services/interviewRecommendationService';
 import { SuggestedInterviewRequestSchema, SuggestedInterviewValidationSchema } from '../types/recommendation';
@@ -39,6 +44,8 @@ export const generateNewInterview = async (req: Request, res: Response) => {
       targetCompany, 
       targetRole, 
       durationMinutes, 
+      interviewTier,
+      jobDescription,
       totalQuestions, 
       candidateExperienceLevel, 
       atsScore,
@@ -53,20 +60,34 @@ export const generateNewInterview = async (req: Request, res: Response) => {
 
     const finalCompany = targetCompany || company || '';
     const finalRole = targetRole || role;
-    const finalQuestions = totalQuestions || questionCount;
+    const rawQuestionCount = totalQuestions ?? questionCount;
     const finalExperience = candidateExperienceLevel || experience || 'Mid';
 
     if (!finalRole || typeof finalRole !== 'string' || finalRole.trim() === '') {
       return res.status(400).json({ error: 'Invalid or missing targetRole' });
     }
 
-    if (finalQuestions === undefined || typeof finalQuestions !== 'number' || finalQuestions < 3 || finalQuestions > 10) {
+    let resolvedConfig;
+    try {
+      resolvedConfig = resolveInterviewConfiguration({ durationMinutes, interviewTier });
+    } catch (configError: any) {
+      if (configError instanceof InterviewConfigValidationError) {
+        return res.status(400).json({ error: configError.message });
+      }
+      throw configError;
+    }
+
+    if (
+      rawQuestionCount !== undefined &&
+      (typeof rawQuestionCount !== 'number' || rawQuestionCount < 3 || rawQuestionCount > 10)
+    ) {
       return res.status(400).json({ error: 'Invalid question count. Must be between 3 and 10.' });
     }
-    
-    if (durationMinutes !== undefined && (typeof durationMinutes !== 'number' || durationMinutes < 15 || durationMinutes > 60)) {
-      return res.status(400).json({ error: 'Invalid duration. Must be between 15 and 60 minutes.' });
-    }
+
+    const finalQuestions =
+      typeof rawQuestionCount === 'number'
+        ? rawQuestionCount
+        : getDefaultSeedQuestionCount(resolvedConfig.durationMinutes);
 
     const allowedExperience = ['Student', 'Fresher', 'Junior', 'Mid', 'Senior', 'Lead'];
     if (finalExperience && !allowedExperience.includes(finalExperience)) {
@@ -111,10 +132,14 @@ export const generateNewInterview = async (req: Request, res: Response) => {
         : undefined;
 
     const settings: InterviewSettings = {
-      durationMinutes: durationMinutes || 45,
+      durationMinutes: resolvedConfig.durationMinutes,
+      interviewTier: resolvedConfig.interviewTier,
       totalQuestions: finalQuestions,
       targetCompany: finalCompany,
       targetRole: finalRole,
+      ...(typeof jobDescription === 'string' && jobDescription.trim() !== '' && {
+        jobDescription: jobDescription.trim(),
+      }),
       candidateExperienceLevel: finalExperience as any,
       interviewType: (interviewType || 'Mixed') as any,
       ...(normalizedDifficulty && { difficulty: normalizedDifficulty }),

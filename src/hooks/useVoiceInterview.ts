@@ -9,6 +9,7 @@ import {
   classifyGetUserMediaError,
   getVoiceErrorDetailsForState,
 } from '../utils/voicePermissions';
+import type { InterviewStageState, SessionTimingState } from '../types/interview';
 
 export type { MicPermissionState, VoiceErrorDetails };
 
@@ -55,11 +56,14 @@ export interface ConversationalTurnResult {
   };
   reportPending: boolean;
   idempotentReplay: boolean;
+  timing?: SessionTimingState;
+  stageState?: InterviewStageState;
 }
 
 export interface VoiceState {
   isSpeaking: boolean;
   isListening: boolean;
+  audioLevel: number;
   audioState: AudioState;
   interviewState: InterviewState;
   conversationalPhase: string | null;
@@ -70,6 +74,9 @@ export interface VoiceState {
     totalQuestions: number;
     isComplete: boolean;
   } | null;
+  timing: SessionTimingState | null;
+  stageState: InterviewStageState | null;
+  timeWarning: { remainingMs: number; message: string } | null;
   reportPending: boolean;
   transcript: string;
   isMuted: boolean;
@@ -146,12 +153,16 @@ export function useVoiceInterview(sessionId: string | undefined, options?: Voice
   const [state, setState] = useState<VoiceState>({
     isSpeaking: false,
     isListening: false,
+    audioLevel: 0,
     audioState: 'PREPARING',
     interviewState: 'READY',
     conversationalPhase: null,
     currentAiText: '',
     currentQuestion: null,
     progress: null,
+    timing: null,
+    stageState: null,
+    timeWarning: null,
     reportPending: false,
     transcript: '',
     isMuted: false,
@@ -172,6 +183,13 @@ export function useVoiceInterview(sessionId: string | undefined, options?: Voice
   const streamRef = useRef<MediaStream | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const currentAudioRef = useRef<HTMLAudioElement | null>(null);
+  const playbackAudioContextRef = useRef<AudioContext | null>(null);
+  const mediaElementSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const analyserRafRef = useRef<number | null>(null);
+  const playbackGenerationRef = useRef(0);
+  const lastAudioLevelEmitRef = useRef(0);
+  const lastAudioLevelValueRef = useRef(0);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const turnStartTimeRef = useRef<string | null>(null);
   const isStartingRef = useRef(false);
@@ -195,7 +213,33 @@ export function useVoiceInterview(sessionId: string | undefined, options?: Voice
     }
   }, []);
 
+  const stopAnalyserLoop = useCallback(() => {
+    if (analyserRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(analyserRafRef.current);
+      analyserRafRef.current = null;
+    }
+    if (mediaElementSourceRef.current) {
+      try {
+        mediaElementSourceRef.current.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+      mediaElementSourceRef.current = null;
+    }
+    if (analyserRef.current) {
+      try {
+        analyserRef.current.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+      analyserRef.current = null;
+    }
+    lastAudioLevelValueRef.current = 0;
+  }, []);
+
   const stopCurrentAudio = useCallback(() => {
+    playbackGenerationRef.current += 1;
+    stopAnalyserLoop();
     if (currentAudioRef.current) {
       try {
         currentAudioRef.current.onended = null;
@@ -207,7 +251,8 @@ export function useVoiceInterview(sessionId: string | undefined, options?: Voice
       }
       currentAudioRef.current = null;
     }
-  }, []);
+    setState((prev) => (prev.audioLevel !== 0 ? { ...prev, audioLevel: 0 } : prev));
+  }, [stopAnalyserLoop]);
 
   // Sync microphone track enabled state with isMuted only (keep open for barge-in)
   useEffect(() => {
@@ -233,6 +278,10 @@ export function useVoiceInterview(sessionId: string | undefined, options?: Voice
     if (audioContextRef.current) {
       audioContextRef.current.close().catch(() => {});
       audioContextRef.current = null;
+    }
+    if (playbackAudioContextRef.current) {
+      playbackAudioContextRef.current.close().catch(() => {});
+      playbackAudioContextRef.current = null;
     }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => {
@@ -278,6 +327,7 @@ export function useVoiceInterview(sessionId: string | undefined, options?: Voice
   const playAudioBase64 = useCallback(
     (audioBase64: string, onComplete?: () => void) => {
       stopCurrentAudio();
+      const generation = playbackGenerationRef.current;
       const audio = new Audio(`data:audio/mpeg;base64,${audioBase64}`);
       currentAudioRef.current = audio;
 
@@ -285,11 +335,73 @@ export function useVoiceInterview(sessionId: string | undefined, options?: Voice
         ...prev,
         isSpeaking: true,
         isListening: false,
+        audioLevel: 0,
         audioState: 'AI_SPEAKING',
       }));
 
+      // Attach Web Audio AnalyserNode for real-time orb reactivity when supported
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          let ctx = playbackAudioContextRef.current;
+          if (!ctx || ctx.state === 'closed') {
+            ctx = new AudioCtx();
+            playbackAudioContextRef.current = ctx;
+          }
+          if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+            ctx.resume().catch(() => {});
+          }
+          if (typeof ctx.createMediaElementSource === 'function' && typeof ctx.createAnalyser === 'function') {
+            const source = ctx.createMediaElementSource(audio);
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 256;
+            analyser.smoothingTimeConstant = 0.75;
+            source.connect(analyser);
+            analyser.connect(ctx.destination);
+            mediaElementSourceRef.current = source;
+            analyserRef.current = analyser;
+
+            const dataArray = new Uint8Array(analyser.frequencyBinCount);
+            const sampleLevel = (now: number) => {
+              if (
+                playbackGenerationRef.current !== generation ||
+                currentAudioRef.current !== audio ||
+                !analyserRef.current ||
+                !isMountedRef.current
+              ) {
+                return;
+              }
+              if (now - lastAudioLevelEmitRef.current >= 40) {
+                analyserRef.current.getByteFrequencyData(dataArray);
+                let sum = 0;
+                for (let i = 0; i < dataArray.length; i++) {
+                  sum += dataArray[i];
+                }
+                const normalized = Math.min(1, sum / (Math.max(1, dataArray.length) * 160));
+                if (Math.abs(normalized - lastAudioLevelValueRef.current) >= 0.03) {
+                  lastAudioLevelValueRef.current = normalized;
+                  lastAudioLevelEmitRef.current = now;
+                  setState((prev) => ({ ...prev, audioLevel: normalized }));
+                }
+              }
+              if (typeof requestAnimationFrame === 'function') {
+                analyserRafRef.current = requestAnimationFrame(sampleLevel);
+              }
+            };
+            if (typeof requestAnimationFrame === 'function') {
+              analyserRafRef.current = requestAnimationFrame(sampleLevel);
+            }
+          }
+        }
+      } catch {
+        // Fallback cleanly to standard HTMLAudioElement playback if AnalyserNode setup fails
+      }
+
       const handleFinish = () => {
-        if (currentAudioRef.current !== audio) return;
+        if (playbackGenerationRef.current !== generation || currentAudioRef.current !== audio) return;
+        stopAnalyserLoop();
         currentAudioRef.current = null;
         if (!isMountedRef.current) return;
         if (isCompletedRef.current) {
@@ -297,6 +409,7 @@ export function useVoiceInterview(sessionId: string | undefined, options?: Voice
             ...prev,
             isSpeaking: false,
             isListening: false,
+            audioLevel: 0,
             interviewState: 'COMPLETED',
           }));
           onComplete?.();
@@ -307,6 +420,7 @@ export function useVoiceInterview(sessionId: string | undefined, options?: Voice
           ...prev,
           isSpeaking: false,
           isListening: !prev.isMuted,
+          audioLevel: 0,
           audioState: prev.isMuted ? 'PAUSED' : 'LISTENING',
           interviewState: prev.isMuted ? 'PAUSED' : 'LISTENING',
         }));
@@ -323,7 +437,7 @@ export function useVoiceInterview(sessionId: string | undefined, options?: Voice
         });
       }
     },
-    [stopCurrentAudio]
+    [stopCurrentAudio, stopAnalyserLoop]
   );
 
   const submitConversationalTurn = useCallback(
@@ -392,6 +506,8 @@ export function useVoiceInterview(sessionId: string | undefined, options?: Voice
           currentAiText: result.aiText,
           currentQuestion: result.currentQuestion,
           progress: result.progress,
+          ...(result.timing ? { timing: result.timing } : {}),
+          ...(result.stageState ? { stageState: result.stageState } : {}),
           reportPending: result.reportPending,
           transcript: action === 'USER_RESPONSE' ? '' : prev.transcript,
           interviewState: isComplete ? 'COMPLETED' : action === 'PAUSE' ? 'PAUSED' : prev.interviewState,
@@ -765,6 +881,48 @@ export function useVoiceInterview(sessionId: string | undefined, options?: Voice
                   break;
                 case 'CONNECTION_RESTORED':
                   setState((prev) => ({ ...prev, connectionStatus: 'connected', voiceError: null, errorDetails: null }));
+                  break;
+                case 'STAGE_CHANGED':
+                  if (data.data?.stageState) {
+                    setState((prev) => ({ ...prev, stageState: data.data.stageState }));
+                  }
+                  break;
+                case 'TIME_WARNING':
+                  if (data.data) {
+                    setState((prev) => ({
+                      ...prev,
+                      timeWarning: {
+                        remainingMs: Number(data.data.remainingMs) || 0,
+                        message: String(data.data.message || 'Approaching the end of the interview.'),
+                      },
+                    }));
+                  }
+                  break;
+                case 'SESSION_PAUSED':
+                  setState((prev) => ({
+                    ...prev,
+                    audioState: 'PAUSED',
+                    interviewState: 'PAUSED',
+                    isListening: false,
+                    ...(data.data?.timing ? { timing: data.data.timing } : {}),
+                  }));
+                  break;
+                case 'SESSION_RESUMED':
+                  setState((prev) => ({
+                    ...prev,
+                    audioState: prev.isMuted ? 'PAUSED' : 'LISTENING',
+                    interviewState: prev.isMuted ? 'PAUSED' : 'LISTENING',
+                    isListening: !prev.isMuted,
+                    ...(data.data?.timing ? { timing: data.data.timing } : {}),
+                  }));
+                  break;
+                case 'INTERVIEW_COMPLETED':
+                  isCompletedRef.current = true;
+                  setState((prev) => ({
+                    ...prev,
+                    conversationalPhase: 'COMPLETED',
+                    interviewState: 'COMPLETED',
+                  }));
                   break;
                 case 'Error': {
                   if (import.meta.env.DEV) {

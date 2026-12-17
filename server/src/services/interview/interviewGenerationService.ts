@@ -124,6 +124,7 @@ export const generateInterview = async (
     settings,
     metadata,
     blueprint,
+    ...(blueprint.stagePlan && { stagePlan: blueprint.stagePlan }),
     coverage: {
       resume: blueprint.resumeCoverage,
       skills: blueprint.skillCoverage

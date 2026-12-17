@@ -36,3 +36,57 @@ export interface SubmissionResult {
   language: string;
   testResults: TestCaseResult[];
 }
+
+// Interview Evidence & Evaluation Contracts (mirrored from server/src/types/interviewReport.ts)
+import type { InterviewStageId } from "./interview";
+
+export type EvidenceStatus =
+  | "SUFFICIENT_EVIDENCE"
+  | "PARTIAL_EVIDENCE"
+  | "INSUFFICIENT_EVIDENCE"
+  | "UNANSWERED"
+  | "SKIPPED"
+  | "TRANSCRIPTION_FAILURE";
+
+export type CompetencyKey =
+  | "SELF_INTRODUCTION"
+  | "RESUME_KNOWLEDGE"
+  | "TECHNICAL_KNOWLEDGE"
+  | "PROBLEM_SOLVING"
+  | "COMMUNICATION"
+  | "BEHAVIORAL"
+  | "ROLE_READINESS";
+
+export type CompetencyAssessmentStatus =
+  | "SUFFICIENT_EVIDENCE"
+  | "PARTIAL_EVIDENCE"
+  | "INSUFFICIENT_EVIDENCE"
+  | "NOT_ASSESSED";
+
+export interface CompetencyEvidenceItem {
+  questionId: string;
+  stageId?: InterviewStageId;
+  claim: string;
+  verbatimQuote: string;
+  depthScore: number;
+  timestamp: string;
+}
+
+export interface CompetencyEvidenceRecord {
+  competency: CompetencyKey;
+  label: string;
+  status: CompetencyAssessmentStatus;
+  score: number | null;
+  evidenceItems: CompetencyEvidenceItem[];
+}
+
+export interface StageEvaluation {
+  stageId: InterviewStageId;
+  label: string;
+  status: "ASSESSED" | "PARTIAL" | "NOT_ASSESSED";
+  durationMs: number;
+  targetMs: number;
+  score: number | null;
+  summary: string;
+  evidenceStatus: EvidenceStatus | "NOT_ASSESSED";
+}

@@ -1,4 +1,5 @@
-import type { InterviewSession } from './interviewSession';
+import type { InterviewStageId } from './interview';
+import type { InterviewSession, InterviewStageState, SessionTimingState } from './interviewSession';
 
 export type ConversationPhase =
   | 'PREPARING'
@@ -20,6 +21,7 @@ export interface ConversationTurnEntry {
   turnId: string;
   role: 'ai' | 'candidate';
   phase: ConversationPhase;
+  stageId?: InterviewStageId;
   text: string;
   questionId?: string;
   isFollowUp?: boolean;
@@ -29,6 +31,7 @@ export interface ConversationTurnEntry {
 export interface ConversationState {
   phase: ConversationPhase;
   previousPhase?: ConversationPhase;
+  currentStageId?: InterviewStageId;
   currentQuestionId: string | null;
   currentQuestionText: string | null;
   currentQuestionIsFollowUp: boolean;
@@ -76,6 +79,8 @@ export interface ConversationalTurnResponse {
   };
   reportPending: boolean;
   idempotentReplay: boolean;
+  timing?: SessionTimingState;
+  stageState?: InterviewStageState;
   session: InterviewSession;
 }
 

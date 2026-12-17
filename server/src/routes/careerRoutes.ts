@@ -19,13 +19,13 @@ const router = Router();
 
 router.get('/profile', requireAuth(), getCareerProfilePreferences);
 router.put('/profile', requireAuth(), updateCareerProfilePreferences);
-router.get('/dashboard', getDashboard);
-router.get('/metrics', getMetrics);
-router.get('/score', getScore);
-router.get('/weekly', getWeekly);
-router.get('/monthly', getMonthly);
-router.get('/roadmap', getRoadmap);
-router.get('/daily-goals', getDailyGoals);
-router.post('/generate', generateCoaching);
+router.get('/dashboard', requireAuth(), getDashboard);
+router.get('/metrics', requireAuth(), getMetrics);
+router.get('/score', requireAuth(), getScore);
+router.get('/weekly', requireAuth(), getWeekly);
+router.get('/monthly', requireAuth(), getMonthly);
+router.get('/roadmap', requireAuth(), getRoadmap);
+router.get('/daily-goals', requireAuth(), getDailyGoals);
+router.post('/generate', requireAuth(), generateCoaching);
 
 export default router;

@@ -15,15 +15,19 @@ import {
 } from '../controllers/interviewController';
 import { callGroq } from '../services/groqService';
 import { asyncHandler } from '../utils/asyncHandler';
+import { interviewGenerationLimiter } from '../middleware/rateLimiter';
 
 const router = Router();
 
-router.post('/smart-setup', requireAuth(), analyzeSmartSetupController);
+router.post('/smart-setup', requireAuth(), interviewGenerationLimiter, analyzeSmartSetupController);
 
-router.post('/generate', requireAuth(), generateNewInterview);
+router.post('/generate', requireAuth(), interviewGenerationLimiter, generateNewInterview);
 router.post('/suggest', requireAuth(), getSuggestedInterviewController);
-router.post('/generate-questions', requireAuth(), generateInterviewQuestions);
-router.get('/test-groq', asyncHandler(async (req, res) => {
+router.post('/generate-questions', requireAuth(), interviewGenerationLimiter, generateInterviewQuestions);
+router.get('/test-groq', requireAuth(), asyncHandler(async (req, res) => {
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(403).json({ error: 'Test endpoint disabled in production' });
+  }
   const response = await callGroq("Say Hello");
   res.send(response);
 }));

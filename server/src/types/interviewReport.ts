@@ -1,3 +1,4 @@
+import type { InterviewDurationMinutes, InterviewStageId } from './interview';
 import type { SessionEvent } from './interviewSession';
 import type { SpeechSummary } from './speech';
 
@@ -8,6 +9,49 @@ export type EvidenceStatus =
   | 'UNANSWERED'
   | 'SKIPPED'
   | 'TRANSCRIPTION_FAILURE';
+
+export type CompetencyKey =
+  | 'SELF_INTRODUCTION'
+  | 'RESUME_KNOWLEDGE'
+  | 'TECHNICAL_KNOWLEDGE'
+  | 'PROBLEM_SOLVING'
+  | 'COMMUNICATION'
+  | 'BEHAVIORAL'
+  | 'ROLE_READINESS';
+
+export type CompetencyAssessmentStatus =
+  | 'SUFFICIENT_EVIDENCE'
+  | 'PARTIAL_EVIDENCE'
+  | 'INSUFFICIENT_EVIDENCE'
+  | 'NOT_ASSESSED';
+
+export interface CompetencyEvidenceItem {
+  questionId: string;
+  stageId?: InterviewStageId;
+  claim: string;
+  verbatimQuote: string;
+  depthScore: number;
+  timestamp: string;
+}
+
+export interface CompetencyEvidenceRecord {
+  competency: CompetencyKey;
+  label: string;
+  status: CompetencyAssessmentStatus;
+  score: number | null;
+  evidenceItems: CompetencyEvidenceItem[];
+}
+
+export interface StageEvaluation {
+  stageId: InterviewStageId;
+  label: string;
+  status: 'ASSESSED' | 'PARTIAL' | 'NOT_ASSESSED';
+  durationMs: number;
+  targetMs: number;
+  score: number | null;
+  summary: string;
+  evidenceStatus: EvidenceStatus | 'NOT_ASSESSED';
+}
 
 export interface QuestionEvaluation {
   questionId: string;
@@ -121,6 +165,9 @@ export interface InterviewReport {
   improvementPlan: ImprovementPlan;
   
   questionEvaluations: QuestionEvaluation[];
+  durationMinutes?: InterviewDurationMinutes;
+  stageEvaluations?: StageEvaluation[];
+  competencyBreakdown?: CompetencyEvidenceRecord[];
   
   version: string;
 }

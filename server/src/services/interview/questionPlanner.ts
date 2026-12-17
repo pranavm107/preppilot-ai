@@ -1,4 +1,4 @@
-import { InterviewSettings } from "../../types/interview";
+import { InterviewSettings, InterviewStageBudget, getStageBudgetsForDuration } from "../../types/interview";
 import { InterviewBlueprint, SectionBlueprint } from "../../types/interviewBlueprint";
 import { determineResumeCoverage } from "./resumeCoverageService";
 import { determineSkillCoverage } from "./skillsCoverageEngine";
@@ -7,12 +7,20 @@ import { calculateDifficultyDistribution } from "./difficultyEngine";
 import { getCompanyProfile } from "./companyProfileService";
 import { getRoleProfile } from "./roleProfileService";
 
+export const buildStagePlan = (
+  settings: InterviewSettings,
+  _structuredResume?: any
+): InterviewStageBudget[] => {
+  return getStageBudgetsForDuration(settings.durationMinutes);
+};
+
 export const planInterview = (
   settings: InterviewSettings,
   structuredResume: any,
   templateName?: string
 ): InterviewBlueprint => {
   const { totalQuestions, durationMinutes } = settings;
+  const stagePlan = buildStagePlan(settings, structuredResume);
 
   const companyProfile = getCompanyProfile(settings.targetCompany);
   const roleProfile = getRoleProfile(settings.targetRole);
@@ -52,6 +60,7 @@ export const planInterview = (
   return {
     totalQuestions,
     duration: durationMinutes,
+    stagePlan,
     difficulty,
     sections,
     resumeCoverage,
