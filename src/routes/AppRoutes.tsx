@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 
 // Layouts
@@ -21,34 +21,56 @@ import TermsOfService from '../pages/TermsOfService';
 import CookiePolicy from '../pages/CookiePolicy';
 import RefundPolicy from '../pages/RefundPolicy';
 import SampleReport from '../pages/SampleReport';
-// Protected Pages
-import Dashboard from '../pages/Dashboard';
-import Generate from '../pages/Generate';
-import SuggestedInterviewPage from '../pages/SuggestedInterview';
-import Interview from '../pages/Interview';
-import InterviewRuntime from '../pages/InterviewRuntime';
-import MCQRuntime from '../pages/MCQRuntime';
-import InterviewReportPage from '../pages/InterviewReport';
-import InterviewReplay from '../pages/InterviewReplay';
-import InterviewReview from '../pages/InterviewReview';
-import History from '../pages/History';
-import Profile from '../pages/Profile';
-import Settings from '../pages/Settings';
-import Resume from '../pages/Resume';
-import AnalyticsDashboard from '../pages/AnalyticsDashboard';
-import Achievements from '../pages/Achievements';
-import CareerDashboard from '../pages/CareerDashboard';
-import { PreparationLanding } from '../pages/PreparationLanding';
-import { PreparationCategory } from '../pages/PreparationCategory';
-import { PreparationAssessment } from '../pages/PreparationAssessment';
-import { PreparationResult } from '../pages/PreparationResult';
-import { PreparationHistory } from '../pages/PreparationHistory';
-import { PreparationAnalytics } from '../pages/PreparationAnalytics';
-import { PreparationRecommendations } from '../pages/PreparationRecommendations';
-import { PreparationPractice } from '../pages/PreparationPractice';
-import CodingDashboard from '../pages/CodingDashboard';
-import CodingProblemDetails from '../pages/CodingProblemDetails';
-import CodingWorkspace from '../pages/CodingWorkspace';
+// Protected Pages (lazy-loaded to split heavy interview, coding, and analytics chunks)
+const Dashboard = lazy(() => import('../pages/Dashboard'));
+const Generate = lazy(() => import('../pages/Generate'));
+const SuggestedInterviewPage = lazy(() => import('../pages/SuggestedInterview'));
+const Interview = lazy(() => import('../pages/Interview'));
+const InterviewRuntime = lazy(() => import('../pages/InterviewRuntime'));
+const MCQRuntime = lazy(() => import('../pages/MCQRuntime'));
+const InterviewReportPage = lazy(() => import('../pages/InterviewReport'));
+const InterviewReplay = lazy(() => import('../pages/InterviewReplay'));
+const InterviewReview = lazy(() => import('../pages/InterviewReview'));
+const History = lazy(() => import('../pages/History'));
+const Profile = lazy(() => import('../pages/Profile'));
+const Settings = lazy(() => import('../pages/Settings'));
+const Resume = lazy(() => import('../pages/Resume'));
+const AnalyticsDashboard = lazy(() => import('../pages/AnalyticsDashboard'));
+const Achievements = lazy(() => import('../pages/Achievements'));
+const CareerDashboard = lazy(() => import('../pages/CareerDashboard'));
+const PreparationLanding = lazy(() =>
+  import('../pages/PreparationLanding').then((m) => ({ default: m.PreparationLanding }))
+);
+const PreparationCategory = lazy(() =>
+  import('../pages/PreparationCategory').then((m) => ({ default: m.PreparationCategory }))
+);
+const PreparationAssessment = lazy(() =>
+  import('../pages/PreparationAssessment').then((m) => ({ default: m.PreparationAssessment }))
+);
+const PreparationResult = lazy(() =>
+  import('../pages/PreparationResult').then((m) => ({ default: m.PreparationResult }))
+);
+const PreparationHistory = lazy(() =>
+  import('../pages/PreparationHistory').then((m) => ({ default: m.PreparationHistory }))
+);
+const PreparationAnalytics = lazy(() =>
+  import('../pages/PreparationAnalytics').then((m) => ({ default: m.PreparationAnalytics }))
+);
+const PreparationRecommendations = lazy(() =>
+  import('../pages/PreparationRecommendations').then((m) => ({ default: m.PreparationRecommendations }))
+);
+const PreparationPractice = lazy(() =>
+  import('../pages/PreparationPractice').then((m) => ({ default: m.PreparationPractice }))
+);
+const CodingDashboard = lazy(() => import('../pages/CodingDashboard'));
+const CodingProblemDetails = lazy(() => import('../pages/CodingProblemDetails'));
+const CodingWorkspace = lazy(() => import('../pages/CodingWorkspace'));
+
+const RouteFallback: React.FC = () => (
+  <div className="flex items-center justify-center min-h-[50vh]">
+    <div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+  </div>
+);
 
 const router = createBrowserRouter([
   {
@@ -117,7 +139,11 @@ const router = createBrowserRouter([
 ]);
 
 const AppRoutes: React.FC = () => {
-  return <RouterProvider router={router} />;
+  return (
+    <Suspense fallback={<RouteFallback />}>
+      <RouterProvider router={router} />
+    </Suspense>
+  );
 };
 
 export default AppRoutes;
