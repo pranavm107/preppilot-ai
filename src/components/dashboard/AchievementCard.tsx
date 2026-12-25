@@ -27,7 +27,7 @@ export const AchievementCard: React.FC<{ achievements?: any[], stats?: any }> = 
               </div>
               <span className="font-semibold text-sm text-slate-700">Weekly Streak</span>
             </div>
-            <span className="text-sm font-bold text-amber-500 bg-amber-50 px-2 py-0.5 rounded-full">{currentStreak} Days</span>
+            <span className="text-sm font-bold text-amber-500 bg-amber-50 px-2 py-0.5 rounded-full">{currentStreak} {currentStreak === 1 ? 'Day' : 'Days'}</span>
           </div>
           <Progress value={streakProgress} className="h-2 bg-slate-100" />
           <p className="text-xs text-slate-500 mt-2 font-medium">

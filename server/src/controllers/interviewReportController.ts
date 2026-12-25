@@ -46,7 +46,20 @@ export const getSessionReport = async (req: Request, res: Response) => {
     if (report.userId !== userId) {
       return res.status(403).json({ error: 'Forbidden' });
     }
-    
+
+    // Record report view timestamp for Getting Started checklist progress
+    if (!(report as any).viewedAt && report.id) {
+      try {
+        const { db: adminDb } = await import('../config/firebaseAdmin');
+        await adminDb
+          .collection('interviewReports')
+          .doc(report.id)
+          .set({ viewedAt: new Date().toISOString() }, { merge: true });
+      } catch {
+        // Non-blocking: never fail report retrieval if view tracking fails
+      }
+    }
+
     res.json(report);
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to fetch report' });

@@ -16,6 +16,8 @@ import {
   deleteResumeObject,
   DEFAULT_SIGNED_URL_TTL_SECONDS,
 } from '../services/storageService';
+import { EntitlementService } from '../services/subscription/entitlementService';
+import { SubscriptionError } from '../services/subscription/subscriptionService';
 
 const SAFE_ID_REGEX = /^[a-zA-Z0-9_-]{3,128}$/;
 
@@ -77,6 +79,7 @@ export const uploadResumeHandler = async (req: Request, res: Response) => {
   }
 
   try {
+    await EntitlementService.assertCanUploadResume(userId);
     const storagePath = await uploadResumeObject(userId, rawResumeId, body, 'application/pdf');
     const signedUrl = await createResumeSignedUrl(userId, storagePath, DEFAULT_SIGNED_URL_TTL_SECONDS);
 
@@ -88,6 +91,13 @@ export const uploadResumeHandler = async (req: Request, res: Response) => {
       expiresInSeconds: DEFAULT_SIGNED_URL_TTL_SECONDS,
     });
   } catch (error: any) {
+    if (error instanceof SubscriptionError) {
+      return res.status(error.statusCode).json({
+        success: false,
+        code: error.code,
+        message: error.message,
+      });
+    }
     console.error('Error in uploadResumeHandler:', error?.message || error);
     const statusCode =
       error?.code === 'FORBIDDEN' ? 403 :

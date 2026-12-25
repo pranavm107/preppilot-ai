@@ -1,8 +1,10 @@
 import React from 'react';
-import { Search, Bell, HelpCircle, Menu } from 'lucide-react';
+import { Search, Menu } from 'lucide-react';
 import { UserButton } from '@clerk/clerk-react';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import { Sidebar } from './Sidebar';
+import { NotificationCenter } from './NotificationCenter';
+import { HelpCenter } from './HelpCenter';
 
 export const TopHeader: React.FC = () => {
   const [mobileOpen, setMobileOpen] = React.useState(false);
@@ -16,7 +18,7 @@ export const TopHeader: React.FC = () => {
             <SheetTrigger className="p-1.5 -ml-1 rounded-lg text-slate-500 hover:bg-slate-100 transition-colors">
               <Menu size={20} />
             </SheetTrigger>
-            <SheetContent side="left" className="p-0 w-[260px]">
+            <SheetContent side="left" className="p-0 w-[260px] h-full flex flex-col overflow-hidden">
               <Sidebar isMobile onNavigate={() => setMobileOpen(false)} />
             </SheetContent>
           </Sheet>
@@ -39,21 +41,10 @@ export const TopHeader: React.FC = () => {
         </div>
       </div>
 
-      <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
-        <button
-          aria-label="Notifications"
-          className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors relative"
-        >
-          <Bell size={18} />
-          <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 bg-red-500 rounded-full border border-white"></span>
-        </button>
+      <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+        <NotificationCenter />
 
-        <button
-          aria-label="Help & Documentation"
-          className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors hidden sm:block"
-        >
-          <HelpCircle size={18} />
-        </button>
+        <HelpCenter />
 
         <div className="h-5 w-px bg-slate-200 mx-0.5 hidden sm:block"></div>
 

@@ -16,7 +16,7 @@ export const RecommendedInterviewCard: React.FC<{ recentInterviews?: any[] }> = 
       <motion.div
         initial={{ opacity: 0, scale: 0.95 }}
         animate={{ opacity: 1, scale: 1 }}
-        className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 sm:p-5 flex flex-col justify-between h-full group hover:shadow-md transition-shadow"
+        className="bg-white rounded-xl shadow-xs border border-slate-200 p-4 sm:p-5 flex flex-col justify-between group hover:shadow-md transition-shadow"
       >
         <div>
           <div className="flex items-start justify-between mb-3">
@@ -47,7 +47,7 @@ export const RecommendedInterviewCard: React.FC<{ recentInterviews?: any[] }> = 
     <motion.div
       initial={{ opacity: 0, scale: 0.95 }}
       animate={{ opacity: 1, scale: 1 }}
-      className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 sm:p-5 flex flex-col justify-between h-full group hover:shadow-md transition-shadow"
+      className="bg-white rounded-xl shadow-xs border border-slate-200 p-4 sm:p-5 flex flex-col justify-between group hover:shadow-md transition-shadow"
     >
       <div>
         <div className="flex items-start justify-between mb-3">

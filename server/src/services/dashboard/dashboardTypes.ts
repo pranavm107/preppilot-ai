@@ -49,6 +49,7 @@ export interface DashboardStateResult {
   stats: {
     totalResumes: number;
     completedInterviews: number;
+    scoredInterviewsCount?: number;
     averageScore: number;
     scoreTrend: number;
     currentStreak: number;

@@ -72,6 +72,25 @@ export class CodingDashboardService {
         if (assignmentDoc.exists) {
           const assignment = { id: assignmentDoc.id, ...assignmentDoc.data() } as CodingDailyAssignment;
           const problem = await this.getProblemDetails(assignment.problemId);
+          // Heal legacy/test assignments that point to incomplete problem stubs when real problems exist
+          if (assignment.status === 'NOT_STARTED' && (!problem || !problem.description)) {
+            const healed = await this.generateNewAssignment(userId, dateKey, timezone, allTasks);
+            if (healed && healed.problemId !== assignment.problemId) {
+              transaction.set(assignmentRef, {
+                userId: healed.userId,
+                dateKey: healed.dateKey,
+                problemId: healed.problemId,
+                topic: healed.topic,
+                difficulty: healed.difficulty,
+                reason: healed.reason,
+                status: healed.status,
+                assignedAt: healed.assignedAt,
+                timezone: healed.timezone
+              });
+              const healedProblem = await this.getProblemDetails(healed.problemId);
+              return { ...healed, id: assignmentId, problem: healedProblem };
+            }
+          }
           return { ...assignment, problem };
         }
 
@@ -108,14 +127,18 @@ export class CodingDashboardService {
    * Generates a new assignment deterministically based on simple rules.
    */
   private async generateNewAssignment(userId: string, dateKey: string, timezone: string, allTasks: CodingDailyAssignment[]): Promise<Omit<CodingDailyAssignment, 'id'> | null> {
-    const problemsRef = db.collection('codingProblems').where('isActive', '==', true).select('difficulty', 'topics');
+    const problemsRef = db.collection('codingProblems').where('isActive', '==', true).select('difficulty', 'topics', 'title', 'description');
     const problemsSnapshot = await problemsRef.get();
     
     if (problemsSnapshot.empty) {
       return null;
     }
 
-    const allProblems = problemsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as CodingProblem));
+    const rawProblems = problemsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as CodingProblem));
+    const completeProblems = rawProblems.filter(
+      p => typeof p.title === 'string' && p.title.trim().length > 0 && typeof p.description === 'string' && p.description.trim().length > 0
+    );
+    const allProblems = completeProblems.length > 0 ? completeProblems : rawProblems;
     
     // Fetch user's actual coding analytics (history, solved problems, etc)
     const analytics = await codingAnalyticsService.getUserAnalytics(userId, timezone);

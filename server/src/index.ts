@@ -59,6 +59,9 @@ import assessmentRoutes from './routes/assessmentRoutes';
 import codingRoutes from './routes/codingRoutes';
 import settingsRoutes from './routes/settingsRoutes';
 import authRoutes from './routes/authRoutes';
+import subscriptionRoutes from './routes/subscriptionRoutes';
+import profileRoutes from './routes/profileRoutes';
+import onboardingRoutes from './routes/onboardingRoutes';
 
 app.use('/api/interviews', interviewRoutes);
 app.use('/api/resumes', resumeRoutes);
@@ -75,6 +78,9 @@ app.use('/api/assessments', assessmentRoutes);
 app.use('/api/coding', codingRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/auth', authRoutes);
+app.use('/api/subscriptions', subscriptionRoutes);
+app.use('/api/profile', profileRoutes);
+app.use('/api/onboarding', onboardingRoutes);
 
 // Centralized error-handling middleware (must follow all routes)
 app.use(errorHandler);

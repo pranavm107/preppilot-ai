@@ -152,7 +152,12 @@ const CodingProblemDetails: React.FC = () => {
           whileHover={{ scale: 1.01 }}
           whileTap={{ scale: 0.99 }}
           onClick={() => {
-            navigate(`/coding/problem/${problem.slug}/workspace`);
+            const targetSlug = problem.slug || slug;
+            if (targetSlug && targetSlug !== 'undefined' && targetSlug !== 'null') {
+              navigate(`/coding/problem/${targetSlug}/workspace`);
+            } else {
+              navigate('/coding');
+            }
           }}
           className="flex items-center gap-2 px-5 py-2.5 bg-blue-600 text-white text-sm font-semibold rounded-lg shadow-sm hover:bg-blue-500 transition-all"
         >

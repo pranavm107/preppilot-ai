@@ -19,6 +19,8 @@ import {
   createRecordingSignedUrl,
   DEFAULT_SIGNED_URL_TTL_SECONDS,
 } from '../services/storageService';
+import { EntitlementService } from '../services/subscription/entitlementService';
+import { SubscriptionError } from '../services/subscription/subscriptionService';
 
 export const generateNewInterview = async (req: Request, res: Response) => {
   try {
@@ -106,6 +108,18 @@ export const generateNewInterview = async (req: Request, res: Response) => {
       if (!allowedTypes.includes(interviewType)) {
         return res.status(400).json({ error: 'Invalid interview type.' });
       }
+    }
+
+    try {
+      await EntitlementService.assertCanCreateInterview(actualUserId);
+    } catch (entitlementError: any) {
+      if (entitlementError instanceof SubscriptionError) {
+        return res.status(entitlementError.statusCode).json({
+          error: entitlementError.message,
+          code: entitlementError.code,
+        });
+      }
+      throw entitlementError;
     }
 
     let actualResumeId = resumeId || null;

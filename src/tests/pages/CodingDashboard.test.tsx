@@ -4,7 +4,7 @@ import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/re
 import '@testing-library/jest-dom/vitest';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import CodingDashboard from '../../pages/CodingDashboard';
-import { codingFrontendService } from '../../services/codingFrontendService';
+import { CodingApiError, codingFrontendService } from '../../services/codingFrontendService';
 
 // Mock Clerk
 vi.mock('@clerk/clerk-react', () => ({
@@ -29,12 +29,18 @@ vi.mock('../../components/coding/CodingAnalytics', () => ({
   CodingAnalytics: () => <div data-testid="coding-analytics-mock">Coding Analytics</div>
 }));
 
-// Mock coding service
-vi.mock('../../services/codingFrontendService', () => ({
-  codingFrontendService: {
-    getDashboardData: vi.fn(),
-  }
-}));
+// Mock coding service while preserving CodingApiError class
+vi.mock('../../services/codingFrontendService', async () => {
+  const actual = await vi.importActual<typeof import('../../services/codingFrontendService')>(
+    '../../services/codingFrontendService'
+  );
+  return {
+    ...actual,
+    codingFrontendService: {
+      getDashboardData: vi.fn(),
+    },
+  };
+});
 
 describe('CodingDashboard', () => {
   beforeEach(() => {
@@ -176,5 +182,44 @@ describe('CodingDashboard', () => {
 
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(screen.getByText(/This challenge is temporarily unavailable because required problem details are missing/i)).toBeInTheDocument();
+  });
+
+  it('distinguishes backend unavailable, 401, 403, 500, and recovers on Try Again', async () => {
+    vi.mocked(codingFrontendService.getDashboardData)
+      .mockRejectedValueOnce(new CodingApiError('Offline', 'NETWORK_ERROR'))
+      .mockRejectedValueOnce(new CodingApiError('Expired', 'UNAUTHORIZED', 401))
+      .mockRejectedValueOnce(new CodingApiError('Denied', 'FORBIDDEN', 403))
+      .mockRejectedValueOnce(new CodingApiError('Crash', 'SERVER_ERROR', 500))
+      .mockResolvedValueOnce({
+        dailyAssignment: null,
+        recentTasks: [],
+        progress: { problemsAssigned: 0, problemsCompleted: 0, topicsPracticed: [] },
+      } as any);
+
+    render(<CodingDashboard />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Backend server is unavailable/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Your session has expired/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/You do not have permission/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/unexpected error/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Coding Practice is getting ready')).toBeInTheDocument();
+    });
   });
 });

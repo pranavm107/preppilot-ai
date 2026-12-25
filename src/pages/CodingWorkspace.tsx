@@ -414,7 +414,10 @@ const CodingWorkspace: React.FC = () => {
       try {
         const token = await getToken();
         if (!token) throw new Error("No auth token available");
-        if (!slug) throw new Error("No slug provided");
+        if (!slug || slug === 'undefined' || slug === 'null') {
+          setError("Invalid coding problem link. Please select a problem from the Coding Dashboard.");
+          return;
+        }
 
         const data = await codingFrontendService.getProblemBySlug(token, slug);
         setProblem(data);
