@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { useAuth } from '@clerk/clerk-react';
 import { Button } from '../components/ui/button';
 import { Card, CardContent } from '../components/ui/card';
 import { Badge } from '../components/ui/badge';
@@ -7,9 +8,11 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Check, X, Sparkles, Star, ChevronDown, ChevronUp, Lock, Zap,
   FileText, Globe, Brain, MessageSquare, Rocket, HelpCircle,
-  Database, LineChart, Code, Mail, Cloud
+  Database, LineChart, Code, Mail, Cloud, AlertCircle
 } from 'lucide-react';
 import { Footer } from '../components/Footer';
+import { useSubscriptionStore } from '../stores/subscriptionStore';
+import { requestPlanUpgrade } from '../services/subscriptionService';
 
 const fadeUp: any = {
   hidden: { opacity: 0, y: 30 },
@@ -23,6 +26,33 @@ const staggerContainer: any = {
 
 const Pricing: React.FC = () => {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [upgradeNotice, setUpgradeNotice] = useState<string | null>(null);
+  const [upgrading, setUpgrading] = useState(false);
+  const { isSignedIn, getToken } = useAuth();
+  const navigate = useNavigate();
+  const { subscription, loadSubscription } = useSubscriptionStore();
+  const hasRequestedSubRef = React.useRef(false);
+
+  useEffect(() => {
+    if (isSignedIn && !subscription && !hasRequestedSubRef.current) {
+      hasRequestedSubRef.current = true;
+      getToken().then((token) => {
+        if (token) loadSubscription(token);
+      });
+    }
+  }, [isSignedIn, subscription, getToken, loadSubscription]);
+
+  const currentPlanId = isSignedIn ? (subscription?.planId ?? 'FREE') : null;
+  const isCurrentFree = currentPlanId === 'FREE';
+  const isCurrentPro = currentPlanId === 'PRO';
+
+  const handleProUpgrade = () => {
+    if (!isSignedIn) {
+      navigate('/sign-up');
+      return;
+    }
+    navigate('/upgrade');
+  };
 
   return (
     <div className="flex flex-col w-full bg-white font-sans selection:bg-indigo-100 overflow-x-hidden">
@@ -42,9 +72,9 @@ const Pricing: React.FC = () => {
           </motion.p>
 
           <motion.div variants={fadeUp} className="flex flex-col sm:flex-row gap-4 justify-center">
-            <Link to="/sign-up">
+            <Link to={isSignedIn ? '/dashboard' : '/sign-up'}>
               <Button size="lg" className="bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white rounded-xl px-8 h-12 text-base font-semibold shadow-md hover:shadow-lg transition-all hover:-translate-y-0.5">
-                Start Free
+                {isSignedIn ? 'Go to Dashboard' : 'Start Free'}
               </Button>
             </Link>
             <a href="#compare">
@@ -65,7 +95,16 @@ const Pricing: React.FC = () => {
             <Card className="w-full rounded-3xl border border-gray-200 shadow-sm hover:shadow-md transition-all duration-300 flex flex-col relative overflow-hidden bg-white">
               <CardContent className="p-8 lg:p-10 flex flex-col h-full w-full">
                 <div className="mb-6">
-                  <Badge variant="outline" className="w-max mb-6 text-gray-500 border-gray-200 rounded-full">Perfect for Beginners</Badge>
+                  <div className="flex items-center justify-between gap-2 mb-6">
+                    <Badge variant="outline" className="w-max text-gray-500 border-gray-200 rounded-full">
+                      {isCurrentFree ? 'CURRENT PLAN' : 'Perfect for Beginners'}
+                    </Badge>
+                    {isCurrentFree && (
+                      <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full">
+                        ACTIVE
+                      </Badge>
+                    )}
+                  </div>
                   <h3 className="text-2xl font-bold text-gray-900 mb-2">Free</h3>
                   <div className="flex items-baseline gap-2 mb-4 min-h-[48px]">
                     <div className="text-4xl font-black text-gray-900">₹0</div>
@@ -84,8 +123,10 @@ const Pricing: React.FC = () => {
                 </ul>
                 
                 <div className="mt-auto pt-4">
-                  <Link to="/sign-up" className="block w-full">
-                    <Button variant="outline" className="w-full border-2 border-indigo-100 text-indigo-600 hover:bg-indigo-50 hover:border-indigo-200 rounded-xl py-6 font-bold text-base transition-colors">Get Started</Button>
+                  <Link to={isCurrentFree ? '/dashboard' : '/sign-up'} className="block w-full">
+                    <Button variant="outline" className="w-full border-2 border-indigo-100 text-indigo-600 hover:bg-indigo-50 hover:border-indigo-200 rounded-xl py-6 font-bold text-base transition-colors">
+                      {isCurrentFree ? 'Go to Dashboard' : 'Start Free'}
+                    </Button>
                   </Link>
                 </div>
               </CardContent>
@@ -97,7 +138,9 @@ const Pricing: React.FC = () => {
             <Card className="w-full rounded-3xl border-2 border-indigo-500 shadow-xl flex flex-col relative overflow-hidden bg-white group">
               <div className="absolute top-0 inset-x-0 h-1.5 bg-gradient-to-r from-indigo-500 to-purple-500"></div>
               <div className="absolute top-0 right-0 p-4 w-full flex justify-end">
-                <Badge className="bg-indigo-600 text-white border-none shadow-sm px-3 py-1 uppercase font-bold text-[10px] tracking-wider rounded-full">Most Popular</Badge>
+                <Badge className="bg-indigo-600 text-white border-none shadow-sm px-3 py-1 uppercase font-bold text-[10px] tracking-wider rounded-full">
+                  {isCurrentPro ? 'CURRENT PLAN' : 'Most Popular'}
+                </Badge>
               </div>
               <CardContent className="p-8 lg:p-10 flex flex-col h-full w-full relative">
                 <div className="mb-6 relative z-10">
@@ -125,10 +168,47 @@ const Pricing: React.FC = () => {
                   <li className="flex items-start gap-3"><Check className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" /><span className="text-gray-700 font-medium">Priority Support</span></li>
                 </ul>
 
-                <div className="mt-auto pt-4 relative z-10">
-                  <Link to="/sign-up" className="block w-full">
-                    <Button className="w-full bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white rounded-xl py-6 font-bold text-base shadow-lg hover:shadow-xl transition-all group-hover:scale-[1.02]">Claim Free Pro</Button>
-                  </Link>
+                <div className="mt-auto pt-4 relative z-10 space-y-2">
+                  {isCurrentPro ? (
+                    <Link to="/dashboard" className="block w-full">
+                      <Button className="w-full bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl py-6 font-bold text-base shadow-lg transition-all">
+                        Active Plan • Go to Dashboard
+                      </Button>
+                    </Link>
+                  ) : isSignedIn ? (
+                    <Button
+                      type="button"
+                      onClick={handleProUpgrade}
+                      disabled={upgrading}
+                      className="w-full bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white rounded-xl py-6 font-bold text-base shadow-lg hover:shadow-xl transition-all group-hover:scale-[1.02]"
+                    >
+                      {upgrading ? 'Checking availability...' : 'Upgrade to Pro'}
+                    </Button>
+                  ) : (
+                    <Link to="/sign-up" className="block w-full">
+                      <Button className="w-full bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white rounded-xl py-6 font-bold text-base shadow-lg hover:shadow-xl transition-all group-hover:scale-[1.02]">
+                        Explore Pro
+                      </Button>
+                    </Link>
+                  )}
+
+                  {upgradeNotice && (
+                    <div
+                      role="status"
+                      className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2"
+                    >
+                      <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <div>
+                        <p>{upgradeNotice}</p>
+                        <Link
+                          to="/contact"
+                          className="font-semibold text-indigo-700 hover:underline inline-block mt-1"
+                        >
+                          Contact Support
+                        </Link>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </CardContent>
             </Card>

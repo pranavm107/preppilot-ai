@@ -4,7 +4,10 @@ import { InterviewReport } from "../../types/interviewReport";
 
 export const saveReport = async (report: InterviewReport): Promise<string> => {
   const docRef = doc(db, "interviewReports", report.id);
-  await setDoc(docRef, report);
+  await setDoc(docRef, {
+    ...report,
+    viewedAt: (report as any).viewedAt ?? null,
+  });
   return report.id;
 };
 

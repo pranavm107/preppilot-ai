@@ -11,7 +11,11 @@ const ProtectedLayout: React.FC = () => {
   const isFocusMode = useUiStore((state) => state.isFocusMode);
   const location = useLocation();
   const isWorkspace = location.pathname.includes('/workspace');
-  const effectiveFocusMode = isFocusMode || isWorkspace;
+  const isOnboardingFlow =
+    location.pathname.startsWith('/welcome') ||
+    location.pathname.startsWith('/onboarding') ||
+    location.pathname.startsWith('/upgrade');
+  const effectiveFocusMode = isFocusMode || isWorkspace || isOnboardingFlow;
 
   // Show a loading state while Clerk is determining auth status
   if (!isLoaded) {

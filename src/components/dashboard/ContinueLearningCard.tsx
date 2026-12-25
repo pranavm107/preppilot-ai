@@ -14,7 +14,7 @@ interface ContinueLearningCardProps {
 export const ContinueLearningCard: React.FC<ContinueLearningCardProps> = ({ metadata }) => {
   const latestInterview = metadata?.recentInterviews?.[0];
   const activeResume = metadata?.activeResume;
-  const state = latestInterview.state || latestInterview.status;
+  const state = latestInterview?.state || latestInterview?.status;
   
   // Only show this card if there's an active/draft interview, otherwise hide or show something else
   if (!latestInterview || (state !== 'IN_PROGRESS' && state !== 'In Progress' && state !== 'Draft' && state !== 'DRAFT')) {

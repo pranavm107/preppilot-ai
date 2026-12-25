@@ -23,6 +23,9 @@ import RefundPolicy from '../pages/RefundPolicy';
 import SampleReport from '../pages/SampleReport';
 // Protected Pages (lazy-loaded to split heavy interview, coding, and analytics chunks)
 const Dashboard = lazy(() => import('../pages/Dashboard'));
+const Welcome = lazy(() => import('../pages/Welcome'));
+const Onboarding = lazy(() => import('../pages/Onboarding'));
+const Upgrade = lazy(() => import('../pages/Upgrade'));
 const Generate = lazy(() => import('../pages/Generate'));
 const SuggestedInterviewPage = lazy(() => import('../pages/SuggestedInterview'));
 const Interview = lazy(() => import('../pages/Interview'));
@@ -103,6 +106,9 @@ const router = createBrowserRouter([
     path: '/',
     element: <ProtectedLayout />,
     children: [
+      { path: 'welcome', element: <Welcome /> },
+      { path: 'onboarding', element: <Onboarding /> },
+      { path: 'upgrade', element: <Upgrade /> },
       { path: 'dashboard', element: <Dashboard /> },
       { path: 'generate', element: <Generate /> },
       { path: 'generate/suggested', element: <SuggestedInterviewPage /> },

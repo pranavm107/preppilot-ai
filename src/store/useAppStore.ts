@@ -38,6 +38,7 @@ export interface DashboardData {
     stats: {
       totalResumes: number;
       completedInterviews: number;
+      scoredInterviewsCount?: number;
       averageScore: number;
       scoreTrend: number;
       currentStreak: number;
@@ -66,7 +67,7 @@ interface AppState {
   dashboardData: DashboardData | null;
   loading: boolean;
   error: string | null;
-  fetchDashboardData: (userId: string) => Promise<void>;
+  fetchDashboardData: (userId: string, token?: string | null) => Promise<void>;
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -74,60 +75,28 @@ export const useAppStore = create<AppState>((set) => ({
   loading: false,
   error: null,
   
-  fetchDashboardData: async (userId: string) => {
+  fetchDashboardData: async (userId: string, token?: string | null) => {
     set({ loading: true, error: null });
     try {
-      // In a real app we'd pass the auth token. Currently the backend 
-      // uses the session cookie / params for dashboard endpoint
-      const res = await fetch(`${API_BASE_URL}/api/dashboard/${userId}`);
+      const headers: Record<string, string> = {};
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+      const endpoint = token
+        ? `${API_BASE_URL}/api/dashboard/summary`
+        : `${API_BASE_URL}/api/dashboard/${encodeURIComponent(userId)}`;
+
+      const res = await fetch(endpoint, { headers });
       if (!res.ok) {
         throw new Error('Failed to load dashboard data');
       }
       const data = await res.json();
-      set({ dashboardData: data, loading: false });
+      set({ dashboardData: data, loading: false, error: null });
     } catch (err: any) {
       console.error('Error fetching dashboard state:', err);
-      set({ 
-        error: err.message, 
+      set({
+        error: err?.message || 'Failed to load dashboard data',
         loading: false,
-        // Fallback state
-        dashboardData: {
-          dashboardState: "NEW_USER",
-          metadata: {
-            resumeUploaded: false,
-            resumeAnalysed: false,
-            careerGenerated: false,
-            completedInterviews: 0,
-            draftInterviews: 0,
-            activeInterview: false,
-            onboardingProgress: {
-              totalSteps: 5,
-              completedCount: 0,
-              isCompleted: false,
-              completedSteps: [],
-              nextStep: 'UPLOAD_RESUME',
-              steps: [
-                { id: 'UPLOAD_RESUME', completed: false, enabled: true },
-                { id: 'ANALYZE_RESUME', completed: false, enabled: false },
-                { id: 'GENERATE_INTERVIEW', completed: false, enabled: false },
-                { id: 'COMPLETE_INTERVIEW', completed: false, enabled: false },
-                { id: 'VIEW_FEEDBACK', completed: false, enabled: false }
-              ]
-            },
-            recentInterviews: [],
-            stats: {
-              totalResumes: 0,
-              completedInterviews: 0,
-              averageScore: 0,
-              scoreTrend: 0,
-              currentStreak: 0,
-              averageDuration: 0
-            },
-            achievements: [],
-            performanceData: [],
-            recommendations: []
-          }
-        }
       });
     }
   }

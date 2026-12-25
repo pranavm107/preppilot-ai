@@ -13,12 +13,13 @@ import {
   Settings,
   ChevronLeft,
   ChevronRight,
-  Zap,
   Compass,
   BookOpen,
-  Code2
+  Code2,
+  Crown
 } from 'lucide-react';
 import { UserButton, useUser } from '@clerk/clerk-react';
+import { ProUpgradeCard } from './ProUpgradeCard';
 
 interface NavItem {
   name: string;
@@ -108,9 +109,9 @@ export const Sidebar: React.FC<{ isMobile?: boolean; onNavigate?: () => void }> 
     <motion.aside 
       initial={false}
       animate={{ width: isMobile ? '100%' : (isCollapsed ? '80px' : '260px') }}
-      className={`${isMobile ? 'flex' : 'hidden md:flex'} flex-col h-screen bg-white border-r border-slate-200 relative z-30`}
+      className={`${isMobile ? 'flex' : 'hidden md:flex'} flex-col h-full max-h-screen overflow-hidden bg-white border-r border-slate-200 relative z-30`}
     >
-      <div className="flex items-center justify-between px-5 py-3 h-14 border-b border-slate-100">
+      <div className="flex items-center justify-between px-5 py-3 h-14 border-b border-slate-100 shrink-0">
         <AnimatePresence>
           {(!isCollapsed || isMobile) && (
             <motion.div 
@@ -142,7 +143,10 @@ export const Sidebar: React.FC<{ isMobile?: boolean; onNavigate?: () => void }> 
         </button>
       )}
 
-      <nav className="flex-1 min-h-0 px-3.5 py-2 space-y-3 overflow-y-auto">
+      <nav
+        aria-label="Sidebar navigation"
+        className="flex-1 min-h-0 px-3.5 py-2 space-y-2.5 overflow-y-auto overflow-x-hidden"
+      >
         {navGroups.map((group) => (
           <div key={group.title} className="space-y-0.5">
             <AnimatePresence>
@@ -194,35 +198,23 @@ export const Sidebar: React.FC<{ isMobile?: boolean; onNavigate?: () => void }> 
         ))}
       </nav>
 
-      <AnimatePresence>
-        {(!isCollapsed || isMobile) && (
-          <motion.div 
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 10 }}
-            className="p-3 mx-3 mb-2 rounded-xl bg-gradient-to-br from-slate-900 to-slate-800 text-white shadow-md relative overflow-hidden shrink-0"
+      {(!isCollapsed || isMobile) ? (
+        <ProUpgradeCard onNavigate={onNavigate} />
+      ) : (
+        <div className="mx-3 mb-2 flex justify-center shrink-0">
+          <Link
+            to="/upgrade"
+            onClick={() => onNavigate?.()}
+            aria-label="Upgrade to PrepPilot Pro"
+            title="Upgrade to PrepPilot Pro"
+            className="w-10 h-10 rounded-xl bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 text-amber-300 border border-indigo-500/30 shadow-sm flex items-center justify-center hover:scale-105 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
           >
-            <div className="absolute inset-0 bg-blue-500/15 blur-xl"></div>
-            <div className="relative z-10 flex flex-col gap-1.5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
-                  <div className="bg-white/10 p-1 rounded-md">
-                    <Zap size={13} className="text-yellow-400 fill-yellow-400" />
-                  </div>
-                  <span className="font-semibold text-xs tracking-wide">PrepPilot Pro</span>
-                </div>
-                <span className="text-[9px] uppercase font-bold tracking-wider px-1 py-0.2 rounded bg-blue-500/30 text-blue-300">New</span>
-              </div>
-              <p className="text-[11px] text-slate-300 leading-snug">Unlimited AI interviews & deep analytics.</p>
-              <button className="w-full mt-0.5 bg-white text-slate-900 text-xs font-semibold py-1.5 px-2.5 rounded-lg shadow-sm hover:bg-slate-100 transition-all">
-                Upgrade Now
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            <Crown size={16} />
+          </Link>
+        </div>
+      )}
 
-      <div className="p-2.5 m-3 mt-0 bg-slate-50 rounded-xl border border-slate-100 flex items-center justify-center shadow-sm">
+      <div className="p-2.5 m-3 mt-0 bg-slate-50 rounded-xl border border-slate-100 flex items-center justify-center shadow-sm shrink-0">
         <div className={`flex items-center gap-2.5 w-full ${isCollapsed && !isMobile ? 'justify-center' : ''}`}>
           <div className="shrink-0 bg-white rounded-full shadow-sm p-0.5 border border-slate-200">
             <UserButton afterSignOutUrl="/" appearance={{ elements: { avatarBox: 'w-8 h-8' } }} />

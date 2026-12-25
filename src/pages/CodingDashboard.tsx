@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Play, CheckCircle2, Clock, Calendar, Hash, BookOpen, Sparkles, ChevronRight, AlertCircle, RefreshCcw } from 'lucide-react';
 import type { CodingDashboardData } from '../types/coding';
-import { codingFrontendService } from '../services/codingFrontendService';
+import { CodingApiError, codingFrontendService } from '../services/codingFrontendService';
 import { useAuth } from '@clerk/clerk-react';
 import { useNavigate } from 'react-router-dom';
 import { CodingAnalytics } from '../components/coding/CodingAnalytics';
@@ -39,34 +39,76 @@ const formatDateKey = (dateKey?: string) => {
 
 const CodingDashboard: React.FC = () => {
   const { getToken } = useAuth();
+  const getTokenRef = useRef(getToken);
+  getTokenRef.current = getToken;
   const navigate = useNavigate();
   const [data, setData] = useState<CodingDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const currentRequestId = ++requestIdRef.current;
+
     setLoading(true);
     setError(null);
     setActionError(null);
     try {
-      const token = await getToken();
-      if (!token) throw new Error("No auth token available");
-      
+      const token = await getTokenRef.current();
+      if (!token) {
+        throw new CodingApiError(
+          'Your session has expired. Please sign in again.',
+          'UNAUTHORIZED',
+          401
+        );
+      }
+
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-      const result = await codingFrontendService.getDashboardData(token, tz);
+      const result = await codingFrontendService.getDashboardData(token, tz, controller.signal);
+      if (currentRequestId !== requestIdRef.current || controller.signal.aborted) return;
       setData(result);
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || controller.signal.aborted) return;
+      if (currentRequestId !== requestIdRef.current) return;
       console.error('Failed to load coding dashboard', err);
-      setError('We couldn\'t load your coding practice. Please try again.');
+
+      if (err instanceof CodingApiError) {
+        if (err.kind === 'NETWORK_ERROR') {
+          setError('Backend server is unavailable. Please ensure the API server is running and try again.');
+        } else if (err.kind === 'TIMEOUT') {
+          setError('The request timed out while loading coding practice. Please try again.');
+        } else if (err.kind === 'UNAUTHORIZED') {
+          setError('Your session has expired. Please sign in again to continue.');
+        } else if (err.kind === 'FORBIDDEN') {
+          setError('You do not have permission to access this coding dashboard.');
+        } else if (err.kind === 'SERVER_ERROR') {
+          setError('The server encountered an unexpected error. Please try again shortly.');
+        } else {
+          setError(err.message || "We couldn't load your coding practice. Please try again.");
+        }
+      } else if (err instanceof TypeError && err.message.toLowerCase().includes('fetch')) {
+        setError('Backend server is unavailable. Please ensure the API server is running and try again.');
+      } else {
+        setError("We couldn't load your coding practice. Please try again.");
+      }
     } finally {
-      setLoading(false);
+      if (currentRequestId === requestIdRef.current && !controller.signal.aborted) {
+        setLoading(false);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadData();
-  }, []);
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, [loadData]);
 
   if (loading) {
     return (

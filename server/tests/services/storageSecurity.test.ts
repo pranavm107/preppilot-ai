@@ -51,6 +51,13 @@ vi.mock('../../src/services/ai/resumeAnalysisService', () => ({
   analyzeStructuredResume: vi.fn(),
 }));
 
+vi.mock('../../src/services/subscription/entitlementService', () => ({
+  EntitlementService: {
+    assertCanCreateInterview: vi.fn().mockResolvedValue(undefined),
+    assertCanUploadResume: vi.fn().mockResolvedValue(undefined),
+  },
+}));
+
 vi.mock('../../src/config/supabaseAdmin', async () => {
   const actual = await vi.importActual<typeof import('../../src/config/supabaseAdmin')>(
     '../../src/config/supabaseAdmin'

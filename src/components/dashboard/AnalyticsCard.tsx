@@ -49,29 +49,24 @@ export const AnalyticsCard: React.FC<AnalyticsCardProps> = ({ performanceData = 
   const hasEnoughData = performanceData.length >= 2;
   
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.5, delay: 0.4 }}
-      className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 shadow-sm hover:shadow-md transition-shadow flex flex-col h-full"
-    >
-      <div className="flex items-center justify-between mb-4">
+    <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 shadow-xs flex flex-col">
+      <div className="flex items-center justify-between gap-3 mb-3">
         <div>
           <h2 className="text-base sm:text-lg font-bold text-slate-900">Performance Trend</h2>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">Your average score over time</p>
         </div>
         {hasEnoughData && (
-          <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-semibold border ${
+          <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border shrink-0 ${
             isPositive ? 'bg-green-50 text-green-600 border-green-100' : 'bg-red-50 text-red-600 border-red-100'
           }`}>
-            <TrendingUp size={16} className={!isPositive ? 'rotate-180' : ''} />
+            <TrendingUp size={14} className={!isPositive ? 'rotate-180' : ''} />
             <span>{isPositive ? '+' : ''}{trend}%</span>
           </div>
         )}
       </div>
-      
-      <div className="relative h-[240px] min-h-[220px] w-full mt-4">
-        {hasEnoughData ? (
+
+      {hasEnoughData ? (
+        <div className="relative h-[220px] w-full mt-2">
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={performanceData} margin={{ top: 10, right: 0, left: -20, bottom: 0 }}>
             <defs>
@@ -102,13 +97,21 @@ export const AnalyticsCard: React.FC<AnalyticsCardProps> = ({ performanceData = 
             />
           </AreaChart>
           </ResponsiveContainer>
-        ) : (
-          <div className="flex flex-col items-center justify-center text-center p-8 bg-slate-50/70 rounded-xl border border-dashed border-slate-200 w-full h-full">
-            <p className="font-semibold text-slate-700 mb-1 text-sm">No performance history yet</p>
-            <p className="text-xs text-slate-500 max-w-xs">Complete mock interviews to track your skill trends and score progression over time.</p>
-          </div>
-        )}
-      </div>
-    </motion.div>
+        </div>
+      ) : (
+        <div className="flex flex-col items-center justify-center text-center py-6 px-5 bg-slate-50/70 rounded-xl border border-dashed border-slate-200 mt-1">
+          <p className="font-semibold text-slate-700 mb-1 text-sm">
+            {performanceData.length === 1
+              ? '1 evaluated interview recorded'
+              : 'No performance history yet'}
+          </p>
+          <p className="text-xs text-slate-500 max-w-sm">
+            {performanceData.length === 1
+              ? `Latest evaluation score: ${performanceData[0].score}%. Complete 1 more evaluated interview to unlock your trend chart.`
+              : 'Complete at least 2 evaluated mock interviews to track your skill trends and score progression over time.'}
+          </p>
+        </div>
+      )}
+    </div>
   );
 };

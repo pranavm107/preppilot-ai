@@ -10,6 +10,12 @@ import * as logger from '../../src/utils/logger';
 vi.mock('../../src/services/interviewRecommendationService');
 vi.mock('../../src/services/interview/interviewGenerationService');
 vi.mock('../../src/services/interview/interviewStorageService');
+vi.mock('../../src/services/subscription/entitlementService', () => ({
+  EntitlementService: {
+    assertCanCreateInterview: vi.fn().mockResolvedValue(undefined),
+    assertCanUploadResume: vi.fn().mockResolvedValue(undefined),
+  },
+}));
 vi.mock('../../src/utils/logger');
 vi.mock('../../src/config/firebaseAdmin', () => {
   return {

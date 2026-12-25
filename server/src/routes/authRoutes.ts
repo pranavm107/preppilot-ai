@@ -2,8 +2,11 @@ import { Router, Request, Response } from 'express';
 import { getAuth as getClerkAuth, requireAuth } from '@clerk/express';
 import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import '../config/firebaseAdmin';
+import { provisionCurrentUser } from '../controllers/profileController';
 
 const router = Router();
+
+router.post('/provision', requireAuth(), provisionCurrentUser);
 
 router.post('/firebase-token', requireAuth(), async (req: Request, res: Response) => {
   try {

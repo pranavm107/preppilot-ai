@@ -95,8 +95,44 @@ export const getDashboardMetadata = async (userId: string): Promise<DashboardSta
   if (enrichedSessions.length > 0) {
     hasAnyInterview = true;
 
+    const reportBySessionId = new Map<string, any>();
+    if (reportsSnapshot && !reportsSnapshot.empty) {
+      for (const rDoc of reportsSnapshot.docs) {
+        const rData = rDoc.data() || {};
+        const key = rData.sessionId || rDoc.id;
+        if (!reportBySessionId.has(key)) {
+          reportBySessionId.set(key, { id: rDoc.id, ...rData });
+        }
+      }
+    }
+
+    const extractScore = (session: any, report: any): number | null => {
+      const candidates = [
+        report?.overallEvaluation?.overallScore,
+        report?.overallScore,
+        report?.scores?.overallScore,
+        report?.scores?.overall,
+        report?.score,
+        session?.score,
+      ];
+      for (const val of candidates) {
+        if (typeof val === 'number' && !Number.isNaN(val)) {
+          return val;
+        }
+      }
+      return null;
+    };
+
     // enrichedSessions is already sorted by createdAt desc in getEnrichedUserSessions
-    sortedInterviews = enrichedSessions;
+    sortedInterviews = enrichedSessions.map((session) => {
+      const report = reportBySessionId.get(session.id);
+      const resolvedScore = extractScore(session, report);
+      return {
+        ...session,
+        score: resolvedScore,
+        hasReport: Boolean(report),
+      };
+    });
 
     // Use the parent interviewId as the latestInterviewId so that "Start New" flows that check for it work
     latestInterviewId = sortedInterviews[0].interviewId || sortedInterviews[0].id;
@@ -110,12 +146,13 @@ export const getDashboardMetadata = async (userId: string): Promise<DashboardSta
       };
     });
     
-    // Calculate streak
+    // Calculate streak using completion date (fallback to creation date)
     let currentStreakDays = 0;
     const completedDates = sortedInterviews
-      .filter(session => session.state === 'COMPLETED' && session.createdAt)
+      .filter(session => session.state === 'COMPLETED' && (session.completedAt || session.createdAt))
       .map(session => {
-        const dateObj = session.createdAt?.toDate ? session.createdAt.toDate() : new Date(session.createdAt);
+        const rawDate = session.completedAt || session.createdAt;
+        const dateObj = rawDate?.toDate ? rawDate.toDate() : new Date(rawDate);
         return dateObj.toISOString().split('T')[0];
       });
       
@@ -213,7 +250,7 @@ export const getDashboardMetadata = async (userId: string): Promise<DashboardSta
       return bTime - aTime;
     });
     
-    viewFeedback = true;
+    viewFeedback = sortedReports.some((doc) => doc.data()?.viewedAt !== null);
     latestCompletedReportId = sortedReports[0].data().sessionId || sortedReports[0].id;
   }
 
@@ -366,6 +403,7 @@ export const getDashboardMetadata = async (userId: string): Promise<DashboardSta
     stats: {
       totalResumes,
       completedInterviews,
+      scoredInterviewsCount: scoredCount,
       averageScore: avgScore,
       scoreTrend,
       currentStreak,

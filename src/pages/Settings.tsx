@@ -1,6 +1,6 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { useUser } from '@clerk/clerk-react';
+import { useAuth, useUser } from '@clerk/clerk-react';
 import { useNavigate, useBlocker } from 'react-router-dom';
 import {
   Settings as SettingsIcon,
@@ -17,8 +17,11 @@ import {
   Save,
   RotateCcw,
   Sparkles,
-  Volume2
+  Volume2,
+  Crown,
+  ArrowRight
 } from 'lucide-react';
+import { useSubscriptionStore } from '../stores/subscriptionStore';
 import { PageHeader } from '../components/dashboard/PageHeader';
 import { AppBreadcrumb } from '../components/dashboard/AppBreadcrumb';
 import { Button } from '@/components/ui/button';
@@ -56,7 +59,19 @@ const LANGUAGE_LABELS: Record<CodingLanguagePreference, string> = {
 export const Settings: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useUser();
+  const { getToken } = useAuth();
   const [activeTab, setActiveTab] = useState<SettingsTab>('interview');
+  const { subscription, plan, usage, loadSubscription } = useSubscriptionStore();
+  const hasRequestedSubRef = React.useRef(false);
+
+  useEffect(() => {
+    if (!subscription && !hasRequestedSubRef.current) {
+      hasRequestedSubRef.current = true;
+      getToken().then((token) => {
+        if (token) loadSubscription(token);
+      });
+    }
+  }, [subscription, getToken, loadSubscription]);
 
   const {
     settings,
@@ -788,6 +803,100 @@ export const Settings: React.FC = () => {
                 <span>Manage Profile & Security</span>
                 <ExternalLink size={14} />
               </Button>
+            </div>
+
+            {/* Current Subscription & Plan Card */}
+            <div className="bg-white p-5 sm:p-7 rounded-2xl shadow-xs border border-slate-200/90 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                    <Crown size={18} />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-bold text-base text-slate-900">
+                        {plan?.displayName || 'PrepPilot Free'}
+                      </h3>
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        {subscription?.status || 'ACTIVE'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Billing: {plan?.billingLabel || 'Free forever'}
+                      {subscription?.activatedAt
+                        ? ` • Activated ${new Date(subscription.activatedAt).toLocaleDateString()}`
+                        : ''}
+                      {' • '}
+                      {subscription?.expiresAt
+                        ? `Expires ${new Date(subscription.expiresAt).toLocaleDateString()}`
+                        : 'No expiration'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {subscription?.planId !== 'PRO' && subscription?.planId !== 'ENTERPRISE' && (
+                    <Button
+                      type="button"
+                      onClick={() => navigate('/upgrade')}
+                      className="rounded-xl gap-1.5 font-semibold bg-gradient-to-r from-blue-600 to-violet-600 hover:from-blue-700 hover:to-violet-700 text-white text-xs"
+                    >
+                      <span>Upgrade to Pro</span>
+                      <ArrowRight size={14} />
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => navigate('/pricing')}
+                    className="rounded-xl text-xs font-semibold"
+                  >
+                    Explore Plans
+                  </Button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-4 space-y-2">
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Usage &amp; Limits
+                  </p>
+                  <div className="space-y-1.5 text-xs sm:text-sm text-slate-700">
+                    <div className="flex justify-between">
+                      <span>Monthly Interviews</span>
+                      <span className="font-semibold text-slate-900">
+                        {usage?.monthlyInterviewsUsed ?? 0} /{' '}
+                        {usage?.monthlyInterviewLimit ?? 'Unlimited'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Uploaded Resumes</span>
+                      <span className="font-semibold text-slate-900">
+                        {usage?.resumesUploaded ?? 0} /{' '}
+                        {usage?.resumeUploadLimit ?? 'Unlimited'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-4 space-y-2">
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Included Features
+                  </p>
+                  <ul className="space-y-1 text-xs text-slate-600">
+                    {(plan?.features || [
+                      '3 AI mock interviews per month',
+                      'Resume upload (up to 2 resumes)',
+                      'Basic AI feedback',
+                    ]).map((feat) => (
+                      <li key={feat} className="flex items-center gap-1.5">
+                        <Check size={12} className="text-blue-600 shrink-0" />
+                        <span>{feat}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
             </div>
 
             {/* Clerk Delegation Notice Card */}
